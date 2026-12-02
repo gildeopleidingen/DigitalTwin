@@ -68,6 +68,7 @@
 
   /* ---------- 3D-viewport ---------- */
   #viewport{flex:1 1 auto; position:relative; background:radial-gradient(ellipse at 50% 30%, #141B2C 0%, #0B0F1A 70%);}
+  #viewport{min-width:0; min-height:0; overflow:hidden;}
   #viewport canvas{display:block; width:100%; height:100%;}
 
   #dropzone{
@@ -107,7 +108,7 @@
 
   /* ---------- zijpaneel ---------- */
   aside{
-    flex:0 0 320px; background:var(--panel); border-left:1px solid var(--line);
+    flex:0 0 var(--aside-w, 380px); width:var(--aside-w, 380px); min-width:0; background:var(--panel); border-left:1px solid var(--line);
     display:flex; flex-direction:column; min-height:0;
     border-top:4px solid var(--ur); transition:border-color .15s;
   }
@@ -147,6 +148,13 @@
   #selInfo b{color:var(--text); font-weight:500;}
   #selInfo .empty{color:var(--muted); font-style:italic;}
 
+  .ds-rij{display:flex; align-items:center; gap:6px; margin-top:5px;}
+  .ds-rij label{flex:0 0 118px; font-size:11.5px; color:var(--muted);}
+  .ds-rij input[type=text], .ds-rij input[type=number], .ds-rij select{background:var(--panel2); border:1px solid var(--line); color:var(--text); border-radius:6px; padding:4px 6px; font-size:12px; min-width:0;}
+  .ds-rij input[type=text], .ds-rij input[type=number]{flex:1;}
+  .ds-eenh{font-size:11px; color:var(--muted); min-width:24px;}
+  .ds-noot{margin:1px 0 0 124px; font-size:10.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .btn.ds-mini, #datasheetBody .mini-btn{font-size:11px; background:none; border:1px solid var(--line); color:var(--text); border-radius:5px; padding:2px 7px; cursor:pointer;}
   .note{font-size:11.5px; color:var(--muted); line-height:1.6;}
   .note code{color:var(--ur); font-family:var(--font-data);}
 
@@ -193,6 +201,37 @@
     width:100%; accent-color:var(--ur); background:transparent;
   }
 
+
+  /* ---------- zijbalk: versleepbaar, inklapbaar, responsive ---------- */
+  #splitter{flex:0 0 6px; cursor:col-resize; background:transparent; position:relative; z-index:6; margin:0 -3px; touch-action:none;}
+  #splitter::after{content:""; position:absolute; left:2px; top:0; bottom:0; width:2px; background:var(--line); transition:background .12s;}
+  #splitter:hover::after, #splitter.sleept::after{background:var(--ur);}
+  #main.paneel-dicht aside, #main.paneel-dicht #splitter{display:none;}
+  #paneelKnop{font-size:12.5px; padding:5px 12px; border-radius:999px; background:none; color:var(--muted); border:1px solid var(--line); cursor:pointer; white-space:nowrap;}
+  #paneelKnop:hover{color:var(--text); border-color:var(--ur);}
+  aside h2{cursor:pointer; position:sticky; top:-14px; z-index:2; background:var(--panel); padding-top:6px; display:flex; align-items:center; gap:6px; user-select:none;}
+  aside h2::before{content:"▾"; font-size:10px; width:10px; transition:transform .12s;}
+  aside .section.dicht > h2::before{transform:rotate(-90deg);}
+  aside .section.dicht > :not(h2){display:none !important;}
+  .ds-rij{flex-wrap:wrap;}
+  .ds-rij label{flex:0 0 118px;}
+  header{flex-wrap:wrap; row-gap:6px;}
+  @media (max-width:1150px){ header h1 span{display:none;} .tabbar{margin-left:8px;} }
+  @media (max-width:900px){
+    html,body{overflow:auto; height:auto; min-height:100%;}
+    #app{height:auto; min-height:100vh;}
+    #main{flex-direction:column; flex:none;}
+    #viewport{flex:none; height:56vh; min-height:300px;}
+    #splitter{display:none;}
+    aside{flex:none; width:100% !important; border-left:none; max-height:none;}
+    aside .panel-scroll{overflow:visible;}
+    aside h2{top:0;}
+    #logbar{flex:none; height:90px;}
+    header .status{margin-left:0;}
+    .ds-noot{margin-left:0;}
+  }
+  @media (max-width:520px){ .ds-rij label{flex:1 0 100%;} .num-small{width:54px;} header h1{font-size:14px;} }
+
   /* ---------- logbalk ---------- */
   #logbar{
     flex:0 0 88px; border-top:1px solid var(--line); background:var(--panel);
@@ -228,6 +267,7 @@
       <button class="tab-btn" id="tabSimulatie" data-tab="simulatie">Simulatie</button>
     </div>
     <a href="index.html" style="margin-left:12px; color:var(--muted); font-size:12.5px; text-decoration:none; border:1px solid var(--line); border-radius:999px; padding:5px 14px; white-space:nowrap;">← Menu</a>
+    <button id="paneelKnop" title="Zijbalk tonen of verbergen (P)">Zijbalk ▸|</button>
     <div class="status" id="statusBadge">GEEN MODEL</div>
   </header>
 
@@ -252,6 +292,7 @@
       </div>
     </div>
 
+    <div id="splitter" title="Sleep om de zijbalk breder of smaller te maken (dubbelklik = standaard)"></div>
     <aside>
       <div class="panel-scroll">
         <div class="section" id="metaSection" style="display:none">
@@ -267,6 +308,12 @@
         <div class="section">
           <h2>Selectie</h2>
           <div id="selInfo"><span class="empty">Klik een onderdeel aan in de boom of in 3D.</span></div>
+        </div>
+
+        <div class="section" id="datasheetSection">
+          <h2>Datasheet</h2>
+          <p class="note">Naast hoe dit onderdeel beweegt: de gegevens uit de datasheet (spanning, stroom, levensduur …). De werkruimte gebruikt ze voor onderhoud en gezondheid.</p>
+          <div id="datasheetBody"></div>
         </div>
 
         <div class="section tab-bewerken" id="standaardvormenSection">
@@ -763,6 +810,7 @@ function bouwScene(result, bestandsnaam){
 
   // eerder opgebouwde ledematen/joints horen bij het vorige model — altijd resetten
   ledematen = []; volgendLinkNr = 1; geselecteerdLedemaat = null;
+  dsObj.datasheet = null; if(typeof dsRender === "function") dsRender();
   pendingLink = null; pickModus = null;
   if(pivotMarker){ scene.remove(pivotMarker); pivotMarker = null; } verwijderGizmo();
   if(asMarker){ scene.remove(asMarker); asMarker = null; }
@@ -2041,11 +2089,370 @@ function verversSliderUI(link){
 }
 
 /* ============================================================
+   Zijbalk: breedte slepen, inklappen, secties open/dicht (onthouden)
+   ============================================================ */
+(function(){
+  const main = document.getElementById("main"), splitter = document.getElementById("splitter");
+  const opslaan = (k, v) => { try{ localStorage.setItem("tb_" + k, v); }catch(e){} };
+  const lees = k => { try{ return localStorage.getItem("tb_" + k); }catch(e){ return null; } };
+  const grens = w => Math.max(280, Math.min(w, Math.round(window.innerWidth * 0.6)));
+  const zetBreedte = w => { main.style.setProperty("--aside-w", grens(w) + "px"); };
+  const b0 = parseInt(lees("asideW"), 10); if(b0) zetBreedte(b0);
+  let sleept = false;
+  splitter.addEventListener("pointerdown", e => { sleept = true; splitter.classList.add("sleept"); splitter.setPointerCapture(e.pointerId); e.preventDefault(); });
+  splitter.addEventListener("pointermove", e => { if(!sleept) return; zetBreedte(window.innerWidth - e.clientX); resize(); });
+  const stop = () => { if(!sleept) return; sleept = false; splitter.classList.remove("sleept"); opslaan("asideW", parseInt(getComputedStyle(main).getPropertyValue("--aside-w"), 10) || ""); };
+  splitter.addEventListener("pointerup", stop); splitter.addEventListener("pointercancel", stop);
+  splitter.addEventListener("dblclick", () => { main.style.removeProperty("--aside-w"); opslaan("asideW", ""); resize(); });
+  window.addEventListener("resize", () => { const w = parseInt(getComputedStyle(main).getPropertyValue("--aside-w"), 10); if(w) zetBreedte(w); });
+
+  const knop = document.getElementById("paneelKnop");
+  const paneel = dicht => { main.classList.toggle("paneel-dicht", dicht); knop.textContent = dicht ? "Zijbalk |◂" : "Zijbalk ▸|"; opslaan("paneelDicht", dicht ? "1" : "0"); resize(); };
+  knop.addEventListener("click", () => paneel(!main.classList.contains("paneel-dicht")));
+  window.addEventListener("keydown", e => { if((e.key === "p" || e.key === "P") && !/INPUT|SELECT|TEXTAREA/.test((e.target.tagName||"")) && !e.ctrlKey && !e.metaKey) paneel(!main.classList.contains("paneel-dicht")); });
+  if(lees("paneelDicht") === "1") paneel(true);
+
+  const dichtLijst = new Set((lees("dicht") || "").split(",").filter(Boolean));
+  document.querySelectorAll("aside .section").forEach((s, i) => {
+    const h2 = s.querySelector(":scope > h2"); if(!h2) return;
+    const sleutel = s.id || ("sec" + i);
+    if(dichtLijst.has(sleutel)) s.classList.add("dicht");
+    h2.addEventListener("click", () => { s.classList.toggle("dicht"); s.classList.contains("dicht") ? dichtLijst.add(sleutel) : dichtLijst.delete(sleutel); opslaan("dicht", [...dichtLijst].join(",")); });
+  });
+})();
+
+/* ============================================================
+   11b. Datasheet (onderhoud) — hoort bij het onderdeel, naast de bewegingsinfo
+   ============================================================ */
+const DS_STATUS = {
+  bevestigd: {tekst: "bevestigd", kleur: "#3ECF8E"},
+  voorstel:  {tekst: "voorstel",  kleur: "#F5A623"},
+  referentie:{tekst: "referentie",kleur: "#5AB8D4"},
+  aanname:   {tekst: "aanname",   kleur: "#B28CFF"},
+};
+const DS_MAX_PDF = 15 * 1024 * 1024;   // grotere PDF's bewaren we niet mee (alleen de naam), zodat het opslaan niet vol loopt
+
+/* Velden per sjabloon. zoek = patronen voor het uitlezen van een PDF (NL / EN / DE); groep 1 is de waarde.
+   paar = één patroon dat twee velden vult (bijv. temperatuurbereik). */
+const DS_VELDEN = {
+  motor: [
+    {k: "type", label: "Typenummer", tekst: true, zoek: [
+      /(?:typenbezeichnung|typenummer|typ(?:e)?\s*(?:no|nr|number|designation|code)?|artikel(?:nummer)?|article\s*(?:no|number|nr)?|product\s*(?:no|number|code)|art\.?\s*-?\s*(?:nr|no)\.?|bestell(?:nummer|nr\.?|code)?|order\s*(?:no|number|code)|part\s*(?:no|number)|item\s*(?:no|number)|model(?:l)?|ident\.?\s*-?\s*(?:nr|no)\.?)[.:#=\s]*([A-Z0-9][\w\-\/\.]{2,}(?:\s[\w\-\/\.]*\d[\w\-\/\.]*){0,2})/i,
+      /\b(\d{2,4}\.\d{3,5}\.\w{2,4}\.\d{2})\b/]},
+    {k: "spanning", label: "Nominale spanning", eenh: "V", zoek: [
+      /(?:nenn|nominal|rated|nominale|bedrijfs|betriebs|operating)\w*[\s\-]*(?:spannung|voltage|spanning)[^\d]{0,40}(\d+(?:[.,]\d+)?)\s*(?:V\b|volt|VDC)/i,
+      /(\d+(?:[.,]\d+)?)\s*V\s*(?:DC|=|gleichstrom)/i]},
+    {k: "stroom_nom", label: "Nominale stroom", eenh: "A", zoek: [
+      /(?:nenn|nominal|rated|nominale|dauer|continuous)\w*[\s\-]*(?:strom|current|stroom)[^\d]{0,40}(\d+(?:[.,]\d+)?)\s*A\b/i]},
+    {k: "stroom_max", label: "Max. stroom / aanloopstroom", eenh: "A", zoek: [
+      /(?:blockier|stall|locked|max(?:imum|imal|imale)?|spitzen|peak|aanloop|anlauf|start)\w*[\s\-]*(?:strom|current|stroom)[^\d]{0,40}(\d+(?:[.,]\d+)?)\s*A\b/i]},
+    {k: "toerental", label: "Nominaal toerental (uitgaande as)", eenh: "rpm", zoek: [
+      /(?:drehzahl|speed|toerental|rpm)[^\d]{0,40}(\d+(?:[.,]\d+)?)\s*(?:U\/min|rpm|min-1|min⁻¹|1\/min)/i,
+      /(\d+(?:[.,]\d+)?)\s*(?:U\/min|rpm|min-1|min⁻¹|1\/min)/i]},
+    {k: "overbrenging", label: "Overbrenging", eenh: ": 1", zoek: [
+      /(?:untersetzung|übersetzung|gear\s*ratio|reduction|overbrenging|ratio)[^\d]{0,30}(\d+(?:[.,]\d+)?)\s*(?::|zu|to)\s*1\b/i,
+      /\bi\s*=\s*(\d+(?:[.,]\d+)?)/i]},
+    {k: "koppel", label: "Nominaal koppel", eenh: "Nm", zoek: [
+      /(?:drehmoment|torque|koppel)[^\d]{0,40}(\d+(?:[.,]\d+)?)\s*Nm/i,
+      /(\d+(?:[.,]\d+)?)\s*Nm\b/i]},
+    {k: "pulsen", label: "Encoder: pulsen per omwenteling (motoras)", eenh: "p/omw", zoek: [
+      /(\d+)\s*(?:impulse|pulses|pulsen|puls|ppr|imp)\w*\s*(?:\/|per|pro)?\s*(?:umdrehung|revolution|omwenteling|rev|U)?/i]},
+    {k: "levensduur", label: "Levensduur", eenh: "uur", zoek: [
+      /(?:lebensdauer|life(?:time)?|service\s*life|levensduur)[^\d]{0,40}(\d[\d.,]*)\s*(?:h\b|std|stunden|hours|uur|uren)/i]},
+    {paar: ["temp_min", "temp_max"], label: "Temperatuurbereik", eenh: "°C", zoek: [
+      /(-?\d+)\s*(?:°\s*C)?\s*(?:\.\.\.|…|bis|to|tot|–|-)\s*\+?(\d+)\s*°\s*C/i]},
+    {k: "temp_min", label: "Temperatuur min.", eenh: "°C", verberg: true},
+    {k: "temp_max", label: "Temperatuur max.", eenh: "°C", verberg: true},
+  ],
+  sensor: [
+    {k: "type", label: "Typenummer", tekst: true, zoek: [
+      /(?:typenbezeichnung|typenummer|typ(?:e)?\s*(?:no|nr|number|designation|code)?|artikel(?:nummer)?|article\s*(?:no|number|nr)?|product\s*(?:no|number|code)|art\.?\s*-?\s*(?:nr|no)\.?|bestell(?:nummer|nr\.?|code)?|order\s*(?:no|number|code)|part\s*(?:no|number)|item\s*(?:no|number)|model(?:l)?|ident\.?\s*-?\s*(?:nr|no)\.?)[.:#=\s]*([A-Z0-9][\w\-\/\.]{2,}(?:\s[\w\-\/\.]*\d[\w\-\/\.]*){0,2})/i,
+      /\b(\d{2,4}\.\d{3,5}\.\w{2,4}\.\d{2})\b/]},
+    {k: "spanning", label: "Voedingsspanning", eenh: "V", zoek: [
+      /(?:betriebs|operating|supply|voedings|nenn|rated)\w*[\s\-]*(?:spannung|voltage|spanning)[^\d]{0,40}(\d+(?:[.,]\d+)?)\s*(?:V\b|VDC)/i]},
+    {k: "stroom_nom", label: "Stroomopname", eenh: "mA", zoek: [
+      /(?:stromaufnahme|current\s*consumption|stroomopname|no-load\s*current|leerlaufstrom)[^\d]{0,40}(\d+(?:[.,]\d+)?)\s*mA/i]},
+    {k: "bereik", label: "Schakelafstand / bereik", eenh: "mm", zoek: [
+      /(?:schaltabstand|sensing\s*(?:range|distance)|nominal\s*(?:sensing\s*)?(?:range|distance)|schakelafstand|bereik)[^\d]{0,40}(\d+(?:[.,]\d+)?)\s*mm/i]},
+    {k: "frequentie", label: "Schakelfrequentie", eenh: "Hz", zoek: [
+      /(?:schaltfrequenz|switching\s*frequency|schakelfrequentie)[^\d]{0,40}(\d+(?:[.,]\d+)?)\s*(?:Hz|kHz)/i]},
+    {k: "levensduur", label: "Levensduur", eenh: "uur", zoek: [
+      /(?:lebensdauer|life(?:time)?|service\s*life|levensduur|MTTF)[^\d]{0,40}(\d[\d.,]*)\s*(?:h\b|std|stunden|hours|uur|uren)/i]},
+    {paar: ["temp_min", "temp_max"], label: "Temperatuurbereik", eenh: "°C", zoek: [
+      /(-?\d+)\s*(?:°\s*C)?\s*(?:\.\.\.|…|bis|to|tot|–|-)\s*\+?(\d+)\s*°\s*C/i]},
+    {k: "temp_min", label: "Temperatuur min.", eenh: "°C", verberg: true},
+    {k: "temp_max", label: "Temperatuur max.", eenh: "°C", verberg: true},
+  ],
+  band: [
+    {k: "type", label: "Typenummer", tekst: true, zoek: [
+      /(?:typenbezeichnung|typenummer|typ(?:e)?\s*(?:no|nr|number|designation|code)?|artikel(?:nummer)?|article\s*(?:no|number|nr)?|product\s*(?:no|number|code)|art\.?\s*-?\s*(?:nr|no)\.?|bestell(?:nummer|nr\.?|code)?|order\s*(?:no|number|code)|part\s*(?:no|number)|item\s*(?:no|number)|model(?:l)?|ident\.?\s*-?\s*(?:nr|no)\.?)[.:#=\s]*([A-Z0-9][\w\-\/\.]{2,}(?:\s[\w\-\/\.]*\d[\w\-\/\.]*){0,2})/i,
+      /\b(\d{2,4}\.\d{3,5}\.\w{2,4}\.\d{2})\b/]},
+    {k: "snelheid_nom", label: "Nominale bandsnelheid", eenh: "cm/s"},
+    {k: "rolomtrek", label: "Omtrek aandrijfrol", eenh: "mm"},
+    {k: "max_last", label: "Max. belasting", eenh: "kg", zoek: [
+      /(?:max(?:imum|imal|imale)?\s*(?:last|load|belasting|tragkraft)|tragfähigkeit|load\s*capacity)[^\d]{0,40}(\d+(?:[.,]\d+)?)\s*kg/i]},
+    {k: "levensduur", label: "Levensduur", eenh: "uur", zoek: [
+      /(?:lebensdauer|life(?:time)?|service\s*life|levensduur)[^\d]{0,40}(\d[\d.,]*)\s*(?:h\b|std|stunden|hours|uur|uren)/i]},
+  ],
+  cilinder: [
+    {k: "type", label: "Typenummer", tekst: true, zoek: [
+      /(?:typenbezeichnung|typenummer|typ(?:e)?\s*(?:no|nr|number|designation|code)?|artikel(?:nummer)?|article\s*(?:no|number|nr)?|product\s*(?:no|number|code)|art\.?\s*-?\s*(?:nr|no)\.?|bestell(?:nummer|nr\.?|code)?|order\s*(?:no|number|code)|part\s*(?:no|number)|item\s*(?:no|number)|model(?:l)?|ident\.?\s*-?\s*(?:nr|no)\.?)[.:#=\s]*([A-Z0-9][\w\-\/\.]{2,}(?:\s[\w\-\/\.]*\d[\w\-\/\.]*){0,2})/i,
+      /\b(\d{2,4}\.\d{3,5}\.\w{2,4}\.\d{2})\b/]},
+    {k: "druk_nom", label: "Werkdruk", eenh: "bar", zoek: [
+      /(?:betriebsdruck|operating\s*pressure|werkdruk|nenndruck)[^\d]{0,40}(\d+(?:[.,]\d+)?)\s*bar/i]},
+    {k: "slag", label: "Slag", eenh: "mm", zoek: [
+      /(?:hub|stroke|slag)[^\d]{0,40}(\d+(?:[.,]\d+)?)\s*mm/i]},
+    {k: "levensduur", label: "Levensduur", eenh: "cycli", zoek: [
+      /(?:lebensdauer|life(?:time)?|service\s*life|levensduur)[^\d]{0,40}(\d[\d.,]*)\s*(?:Mio|million|cycl|Zyklen|cycles)/i]},
+  ],
+  algemeen: [
+    {k: "type", label: "Typenummer", tekst: true, zoek: [
+      /(?:typenbezeichnung|typenummer|typ(?:e)?\s*(?:no|nr|number|designation|code)?|artikel(?:nummer)?|article\s*(?:no|number|nr)?|product\s*(?:no|number|code)|art\.?\s*-?\s*(?:nr|no)\.?|bestell(?:nummer|nr\.?|code)?|order\s*(?:no|number|code)|part\s*(?:no|number)|item\s*(?:no|number)|model(?:l)?|ident\.?\s*-?\s*(?:nr|no)\.?)[.:#=\s]*([A-Z0-9][\w\-\/\.]{2,}(?:\s[\w\-\/\.]*\d[\w\-\/\.]*){0,2})/i,
+      /\b(\d{2,4}\.\d{3,5}\.\w{2,4}\.\d{2})\b/]},
+    {k: "spanning", label: "Nominale spanning", eenh: "V", zoek: [
+      /(?:nenn|nominal|rated|nominale|betriebs|operating)\w*[\s\-]*(?:spannung|voltage|spanning)[^\d]{0,40}(\d+(?:[.,]\d+)?)\s*(?:V\b|VDC)/i]},
+    {k: "stroom_nom", label: "Nominale stroom", eenh: "A", zoek: [
+      /(?:nenn|nominal|rated|nominale)\w*[\s\-]*(?:strom|current|stroom)[^\d]{0,40}(\d+(?:[.,]\d+)?)\s*A\b/i]},
+    {k: "levensduur", label: "Levensduur", eenh: "uur", zoek: [
+      /(?:lebensdauer|life(?:time)?|service\s*life|levensduur)[^\d]{0,40}(\d[\d.,]*)\s*(?:h\b|std|stunden|hours|uur|uren)/i]},
+    {paar: ["temp_min", "temp_max"], label: "Temperatuurbereik", eenh: "°C", zoek: [
+      /(-?\d+)\s*(?:°\s*C)?\s*(?:\.\.\.|…|bis|to|tot|–|-)\s*\+?(\d+)\s*°\s*C/i]},
+    {k: "temp_min", label: "Temperatuur min.", eenh: "°C", verberg: true},
+    {k: "temp_max", label: "Temperatuur max.", eenh: "°C", verberg: true},
+  ],
+};
+const DS_SJABLOON_NAAM = {motor: "Motor", sensor: "Sensor", band: "Loopband", cilinder: "Cilinder", algemeen: "Algemeen onderdeel"};
+const dsSjabloonVoor = o => o.soort === "motor" ? "motor" : o.soort === "sensor" ? "sensor" : o.soort === "loopband" ? "band" : o.soort === "cilinder" ? "cilinder" : "algemeen";
+const dsMetDatasheet = o => !!o && ["motor", "sensor", "loopband", "cilinder", "lamp", "slede"].includes(o.soort);
+
+function dsKaart(o){
+  if(!o.datasheet) o.datasheet = {sjabloon: dsSjabloonVoor(o), velden: {}, bron: "", pdfNaam: "", pdfB64: ""};
+  if(!o.datasheet.velden) o.datasheet.velden = {};
+  return o.datasheet;
+}
+const dsVeldenVan = sj => (DS_VELDEN[sj] || DS_VELDEN.algemeen).filter(v => v.k);
+const dsWaarde = (o, k) => { const v = o.datasheet && o.datasheet.velden[k]; return v && v.w !== "" && v.w !== undefined && v.w !== null ? v.w : null; };
+const dsGetal = (o, k) => { const w = dsWaarde(o, k); const n = typeof w === "number" ? w : parseFloat(String(w).replace(",", ".")); return isFinite(n) ? n : null; };
+
+/* ---------- getal uit tekst ('10.000' = 10000, '2,5' = 2.5) ---------- */
+function dsParseGetal(s){
+  s = String(s).trim();
+  if(/^\d{1,3}([.,]\d{3})+$/.test(s)) return parseFloat(s.replace(/[.,]/g, ""));
+  const n = parseFloat(s.replace(",", "."));
+  return isFinite(n) ? n : null;
+}
+
+/* ---------- voorstellen uit de tekst van een PDF ----------
+   paginas = array met de tekst per pagina. Geeft voor elk veld hooguit één voorstel,
+   met de plek (pagina + stukje tekst) erbij, zodat de maker kan controleren. */
+function dsZoekVoorstellen(paginas, sjabloon, bestandsnaam){
+  const velden = DS_VELDEN[sjabloon] || DS_VELDEN.algemeen;
+  const uit = {};
+  const snip = (t, m) => {
+    const a = Math.max(0, m.index - 30), b = Math.min(t.length, m.index + m[0].length + 30);
+    return (a > 0 ? "…" : "") + t.slice(a, b).replace(/\s+/g, " ").trim() + (b < t.length ? "…" : "");
+  };
+  for(const v of velden){
+    if(!v.zoek) continue;
+    let gevonden = false;
+    for(const re of v.zoek){
+      for(let p = 0; p < paginas.length && !gevonden; p++){
+        const t = paginas[p].replace(/[ \t]+/g, " ");
+        const m = re.exec(t);
+        if(!m) continue;
+        if(v.paar){
+          const a = dsParseGetal(m[1]), b = dsParseGetal(m[2]);
+          if(a === null || b === null) continue;
+          uit[v.paar[0]] = {w: a, status: "voorstel", noot: "p." + (p + 1) + ": " + snip(t, m)};
+          uit[v.paar[1]] = {w: b, status: "voorstel", noot: "p." + (p + 1) + ": " + snip(t, m)};
+        } else {
+          let w;
+          if(v.tekst){
+            w = m[1].trim().replace(/\s{2,}.*/, "");
+            if(!/\d/.test(w) || w.length < 4) continue;
+          } else {
+            w = dsParseGetal(m[1]);
+            if(w === null) continue;
+          }
+          if(/kHz/i.test(m[0]) && v.eenh === "Hz") w *= 1000;
+          if(v.eenh === "cycli" && /Mio|million/i.test(m[0])) w *= 1e6;
+          uit[v.k] = {w, status: "voorstel", noot: "p." + (p + 1) + ": " + snip(t, m)};
+        }
+        gevonden = true;
+      }
+      if(gevonden) break;
+    }
+  }
+  if(!uit.type && bestandsnaam){
+    const stam = String(bestandsnaam).replace(/\.pdf$/i, "").replace(/[_]+/g, " ").trim();
+    if(stam) uit.type = {w: stam, status: "voorstel", noot: "bestandsnaam van de PDF; geen typenummer in de tekst gevonden"};
+  }
+  return uit;
+}
+
+/* ---------- PDF lezen (pdf.js, pas geladen als je een PDF uploadt) ----------
+   Eerst naast dit bestand (pdf.min.js + pdf.worker.min.js, werkt offline), anders van het internet. */
+let dsPdfJsBelofte = null;
+function dsLaadScript(src){
+  return new Promise((ok, fout) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => fout(new Error("laden mislukt: " + src)); document.head.append(s); });
+}
+function dsLaadPdfJs(){
+  if(window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if(dsPdfJsBelofte) return dsPdfJsBelofte;
+  const bronnen = [["pdf.min.js", "pdf.worker.min.js"],
+    ["https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js", "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"]];
+  dsPdfJsBelofte = (async () => {
+    for(const [lib, worker] of bronnen){
+      try{
+        await dsLaadScript(lib);
+        await dsLaadScript(worker);              // de werker als gewoon script: dan draait hij in de pagina zelf en werkt het ook vanaf een lokaal bestand
+        if(window.pdfjsLib){ window.pdfjsLib.GlobalWorkerOptions.workerSrc = worker; return window.pdfjsLib; }
+      } catch(e){ /* volgende bron */ }
+    }
+    dsPdfJsBelofte = null;
+    throw new Error("De PDF-lezer kon niet geladen worden (geen internet en pdf.min.js staat niet naast dit bestand). Vul de waarden handmatig in.");
+  })();
+  return dsPdfJsBelofte;
+}
+async function dsLeesPdf(buffer){
+  const lib = await dsLaadPdfJs();
+  const doc = await lib.getDocument({data: new Uint8Array(buffer.slice(0))}).promise;
+  const paginas = [];
+  for(let i = 1; i <= Math.min(doc.numPages, 60); i++){
+    const pg = await doc.getPage(i);
+    const tc = await pg.getTextContent();
+    let regel = "", laatsteY = null;
+    for(const it of tc.items){
+      const y = it.transform ? Math.round(it.transform[5]) : null;
+      if(laatsteY !== null && y !== null && Math.abs(y - laatsteY) > 2) regel += "\n";
+      regel += it.str + " ";
+      if(y !== null) laatsteY = y;
+    }
+    paginas.push(regel);
+  }
+  return paginas;
+}
+function dsBufferNaarB64(buf){
+  let s = ""; const b = new Uint8Array(buf), n = 0x8000;
+  for(let i = 0; i < b.length; i += n) s += String.fromCharCode.apply(null, b.subarray(i, i + n));
+  return btoa(s);
+}
+
+/* ---------- voorbeeldkaart: de motor van de testopstelling ---------- */
+function dsVoorbeeldDoga(o){
+  const d = dsKaart(o); d.sjabloon = "motor";
+  const z = (k, w, status, noot) => { d.velden[k] = {w, status, noot}; };
+  z("type", "DOGA 111.9172.3B.00 / 3064 (serie 810732)", "bevestigd", "label op de motor");
+  z("spanning", 24, "voorstel", "verkoperspagina van exact dit type; de voeding is ook 24 V");
+  z("stroom_nom", 2.5, "voorstel", "verkoper: 2,5 A (nominaal of maximaal staat er niet bij)");
+  z("toerental", 40, "voorstel", "verkoper: 40 rpm");
+  z("overbrenging", 62, "referentie", "62:1 bij het verwante type 111.9172.30.00; voor dit type nog niet bevestigd");
+  z("koppel", 5, "voorstel", "verkoper: 5 Nm");
+  z("pulsen", 16, "voorstel", "verkoper: Hall-encoder, 2 kanalen (90°), 16 pulsen per omwenteling van de motoras, open collector");
+  z("levensduur", 2000, "aanname", "borstelmotoren halen globaal 1.000–3.000 uur; midden genomen");
+  d.bron = "https://static.rapidonline.com/pdf/560993t_v1.pdf (verwant type 111.9172.30.00)";
+}
+
+/* ---------- voorbeeldkaart: de motor van de testopstelling ---------- */
+function dsVoorbeeldDoga(o){
+  const d = dsKaart(o); d.sjabloon = "motor";
+  const z = (k, w, status, noot) => { d.velden[k] = {w, status, noot}; };
+  z("type", "DOGA 111.9172.3B.00 / 3064 (serie 810732)", "bevestigd", "label op de motor");
+  z("spanning", 24, "voorstel", "verkoperspagina van exact dit type; de voeding is ook 24 V");
+  z("stroom_nom", 2.5, "voorstel", "verkoper: 2,5 A (nominaal of maximaal staat er niet bij)");
+  z("toerental", 40, "voorstel", "verkoper: 40 rpm");
+  z("overbrenging", 62, "referentie", "62:1 bij het verwante type 111.9172.30.00; voor dit type nog niet bevestigd");
+  z("koppel", 5, "voorstel", "verkoper: 5 Nm");
+  z("pulsen", 16, "voorstel", "verkoper: Hall-encoder, 2 kanalen (90°), 16 pulsen per omwenteling van de motoras, open collector");
+  z("levensduur", 2000, "aanname", "borstelmotoren halen globaal 1.000–3.000 uur; midden genomen");
+  d.bron = "https://static.rapidonline.com/pdf/560993t_v1.pdf (verwant type 111.9172.30.00)";
+}
+
+
+/* ---------- UI in de bouwer: datasheet van dit onderdeel ---------- */
+const dsObj = {soort: "algemeen", datasheet: null};   // één datasheet per model (zelfde opbouw als in de werkruimte)
+const dsEsc = s => String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/"/g,"&quot;");
+function dsHeeftInhoud(){ const d = dsObj.datasheet; return !!d && (Object.values(d.velden||{}).some(v => v && v.w !== "" && v.w != null) || d.bron || d.pdfNaam); }
+function dsExport(){ return dsHeeftInhoud() ? JSON.parse(JSON.stringify(dsObj.datasheet)) : null; }
+function dsReset(){ dsObj.datasheet = null; dsRender(); }
+function dsRender(){
+  const host = document.getElementById("datasheetBody"); if(!host) return;
+  const d = dsKaart(dsObj);
+  const sj = d.sjabloon || "algemeen";
+  const zichtbaar = dsVeldenVan(sj).filter(v => !v.verberg);
+  const gevuld = dsVeldenVan(sj).filter(v => dsWaarde(dsObj, v.k) !== null);
+  const bevestigd = gevuld.filter(v => (d.velden[v.k].status || "bevestigd") === "bevestigd").length;
+  const voorstellen = gevuld.filter(v => d.velden[v.k].status === "voorstel").length;
+  const rij = (k, lab, eenh, tekst) => {
+    const rec = d.velden[k] || {w:"", status:"bevestigd", noot:""};
+    const st = DS_STATUS[rec.status] || DS_STATUS.bevestigd;
+    const knop = rec.status === "voorstel" && rec.w !== "" ? '<button class="mini-btn" data-ds-ok="'+k+'" title="Waarde bevestigen">✓</button><button class="mini-btn" data-ds-wis="'+k+'" title="Voorstel verwijderen">✕</button>' : "";
+    return '<div class="ds-rij"><label>'+dsEsc(lab)+'</label><input data-ds-w="'+k+'" type="'+(tekst?"text":"number")+'" step="any" value="'+dsEsc(rec.w)+'" placeholder="—"><span class="ds-eenh">'+dsEsc(eenh||"")+'</span>'
+      +'<select data-ds-st="'+k+'" style="color:'+st.kleur+'">'+Object.entries(DS_STATUS).map(([s,x])=>'<option value="'+s+'"'+(s===rec.status?" selected":"")+'>'+x.tekst+'</option>').join("")+'</select>'+knop+'</div>'
+      +(rec.noot ? '<div class="note ds-noot" title="'+dsEsc(rec.noot)+'">↳ '+dsEsc(rec.noot)+'</div>' : "");
+  };
+  const temp = (sj === "motor" || sj === "sensor" || sj === "algemeen") ? (()=>{
+    const mk = k => '<input data-ds-w="'+k+'" type="number" step="any" style="width:64px" value="'+dsEsc((d.velden[k]||{}).w)+'">';
+    return '<div class="ds-rij"><label>Temperatuurbereik</label>'+mk("temp_min")+'<span class="ds-eenh">tot</span>'+mk("temp_max")+'<span class="ds-eenh">°C</span></div>';
+  })() : "";
+  host.innerHTML =
+    '<div class="ds-rij"><label>Soort kaart</label><select data-ds-sj>'+Object.entries(DS_SJABLOON_NAAM).map(([k,n])=>'<option value="'+k+'"'+(k===sj?" selected":"")+'>'+n+'</option>').join("")+'</select></div>'
+    +'<div class="note" style="margin:4px 0 8px"><b>'+bevestigd+' van '+dsVeldenVan(sj).filter(v=>!v.verberg).length+'</b> waarden bevestigd'+(voorstellen?' · '+voorstellen+' voorstel'+(voorstellen===1?'':'len')+' wacht'+(voorstellen===1?'':'en')+' op jouw controle':'')+'.</div>'
+    +zichtbaar.map(v => rij(v.k, v.label, v.eenh, v.tekst)).join("")+temp
+    +'<div class="ds-rij"><label>Bron (link)</label><input data-ds-bron type="text" value="'+dsEsc(d.bron)+'" placeholder="link naar de datasheet" spellcheck="false"></div>'
+    +'<div class="wizard-row"><button class="btn" id="dsPdfKnop">PDF uploaden…</button>'
+    +(d.pdfB64 ? '<button class="btn" id="dsPdfOpen">Open PDF</button>' : '')
+    +(d.pdfNaam ? '<span class="note" style="align-self:center">'+dsEsc(d.pdfNaam)+(d.pdfB64?'':' (niet mee opgeslagen)')+'</span>':'')
+    +'<input type="file" id="dsPdfInput" accept="application/pdf,.pdf" style="display:none"></div>'
+    +'<div class="note" id="dsStatus" style="margin-top:4px"></div>'
+    +'<div class="wizard-row"><button class="btn" id="dsVoorbeeld" title="Vult de kaart met de motor uit de testopstelling">Voorbeeld: DOGA-motor</button></div>'
+    +'<p class="note" style="margin-top:8px">Uit een PDF komen alleen <b>voorstellen</b>. Jij controleert ze met ✓ of past ze aan. <b>Referentie</b> = waarde van een verwant type, <b>aanname</b> = een schatting. Deze gegevens gaan mee in de rig en in de sessie, zodat de werkruimte ze gebruikt voor onderhoud.</p>';
+}
+(function(){
+  const host = document.getElementById("datasheetBody"); if(!host) return;
+  const zet = (k, fn) => { const d = dsKaart(dsObj); const rec = d.velden[k] || (d.velden[k] = {w:"", status:"bevestigd", noot:""}); fn(rec, d); dsRender(); };
+  host.addEventListener("change", async e => {
+    const t = e.target;
+    if(t.dataset.dsSj !== undefined){ dsKaart(dsObj).sjabloon = t.value; dsRender(); return; }
+    if(t.dataset.dsBron !== undefined){ dsKaart(dsObj).bron = t.value.trim(); return; }
+    if(t.dataset.dsW){ const k = t.dataset.dsW, txt = t.value.trim(), veld = dsVeldenVan(dsKaart(dsObj).sjabloon).find(v=>v.k===k);
+      zet(k, rec => { let w = txt === "" ? "" : ((veld && veld.tekst) ? txt : dsParseGetal(txt)); if(w === null) w = ""; rec.w = w; if(w !== "" && (rec.status === "voorstel" || !rec.status)){ rec.status = "bevestigd"; rec.noot = ""; } }); return; }
+    if(t.dataset.dsSt){ zet(t.dataset.dsSt, rec => { rec.status = t.value; }); return; }
+    if(t.id === "dsPdfInput"){
+      const f = t.files && t.files[0]; if(!f) return;
+      const status = document.getElementById("dsStatus"); status.textContent = "PDF lezen…";
+      try{
+        const buf = await f.arrayBuffer(), paginas = await dsLeesPdf(buf);
+        if(!paginas.join("").trim()){ status.textContent = "Geen tekst in deze PDF gevonden (gescand?). Vul de waarden handmatig in."; return; }
+        const d = dsKaart(dsObj), voorstel = dsZoekVoorstellen(paginas, d.sjabloon || "algemeen", f.name); let n = 0;
+        for(const [k, rec] of Object.entries(voorstel)){ const b = d.velden[k]; if(b && b.w !== "" && b.status === "bevestigd") continue; d.velden[k] = rec; n++; }
+        d.pdfNaam = f.name; d.pdfB64 = buf.byteLength <= DS_MAX_PDF ? dsBufferNaarB64(buf) : "";
+        dsRender();
+        const s2 = document.getElementById("dsStatus");
+        s2.textContent = (n ? n + " voorstel" + (n===1?"":"len") + " uit de PDF gehaald. Controleer ze en bevestig met ✓." : "Geen waarden herkend in deze PDF. Vul ze handmatig in.") + (d.pdfB64 ? "" : " De PDF is groter dan " + Math.round(DS_MAX_PDF/1024) + " kB en wordt niet mee opgeslagen.");
+        log("Datasheet gelezen: " + n + " voorstel(len) uit " + f.name + ".", n ? "ok" : "warn");
+      } catch(err){ status.textContent = "✗ " + err.message; }
+    }
+  });
+  host.addEventListener("click", e => {
+    const t = e.target.closest("button"); if(!t) return;
+    if(t.dataset.dsOk) zet(t.dataset.dsOk, rec => { rec.status = "bevestigd"; rec.noot = ""; });
+    else if(t.dataset.dsWis) zet(t.dataset.dsWis, rec => { rec.w = ""; rec.noot = ""; rec.status = "bevestigd"; });
+    else if(t.id === "dsPdfKnop") document.getElementById("dsPdfInput").click();
+    else if(t.id === "dsPdfOpen"){ const d = dsKaart(dsObj), bin = atob(d.pdfB64), b = new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) b[i]=bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([b], {type:"application/pdf"})); window.open(url, "_blank"); setTimeout(()=>URL.revokeObjectURL(url), 60000); }
+    else if(t.id === "dsVoorbeeld"){ dsObj.soort = "motor"; dsVoorbeeldDoga(dsObj); dsRender(); }
+  });
+  dsRender();
+})();
+
+/* ============================================================
    12. Rig opslaan / laden
    ============================================================ */
 document.getElementById("btnRigOpslaan").addEventListener("click", () => {
   const data = {
-    type: "twin-builder-rig", versie: 2, bestand: huidigeBestandsnaam,
+    type: "twin-builder-rig", versie: 3, bestand: huidigeBestandsnaam,
+    datasheet: dsExport(),
     ledematen: ledematen.map(l => ({
       id: l.id, naam: l.naam, ouderId: l.ouderId, meshIndices: l.meshIndices, kleur: l.kleur,
       joint: l.joint ? { type:l.joint.type, min:l.joint.min, max:l.joint.max,
@@ -2094,6 +2501,7 @@ document.getElementById("rigInput").addEventListener("change", async () => {
       finaliseerLedemaatStil(p, jointData, ouderLink, ld.id, ld.kleur, ld.tcpLokaal);
     });
     renderLedematenLijst(); renderKinBoom(); renderSimSliders();
+    dsObj.datasheet = data.datasheet || null; dsRender();
     log("Rig geladen: " + data.ledematen.length + " ledematen.", "ok");
   } catch(err){
     log("Rig laden mislukt: " + err.message, "err");
@@ -2211,6 +2619,8 @@ document.getElementById("btnComponentToevoegen").addEventListener("click", async
     positie, rotatieGraden,
     ledematen: gewrichtLedematen,
   };
+  const dsMee = dsExport();
+  if(dsMee) component.datasheet = dsMee;
 
   const select = document.getElementById("sessieKeuze");
   const isNieuw = select.value === "__nieuw__";

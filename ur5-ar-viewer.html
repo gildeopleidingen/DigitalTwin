@@ -187,7 +187,13 @@
     <input type="file" id="werkBestand" accept=".json,application/json" style="margin-bottom:8px;">
     <div style="display:flex; gap:8px; align-items:center; color:var(--gedempt); font-size:13px;">Ijk-robot (het ijkpunt) <select id="werkAnker" style="min-width:140px;"></select></div>
     <div id="werkStatus" class="ondertitel" style="text-align:left; margin-top:8px;">Nog geen werkruimte geladen.</div>
-    <button class="klein" id="werkWis" style="margin-top:8px; display:none;">Werkruimte wissen</button>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+      <button class="klein" id="werkWis" style="display:none;">Werkruimte wissen</button>
+      <button class="klein" id="werkExport" style="display:none;" title="Slaat de werkruimte op als .json voor de werkruimte-pagina: met de nieuwe en verplaatste onderdelen en blokjes">Werkruimte exporteren (.json)</button>
+      <button class="klein" id="blokVastBtn" style="display:none;" title="Onthoudt waar alle blokjes nu liggen">Blokjes vastleggen</button>
+      <button class="klein" id="blokTerugBtn" style="display:none;" title="Zet alle blokjes terug op de vastgelegde plek">Blokjes terugzetten</button>
+    </div>
+    <div id="werkExportTekst" class="ondertitel" style="text-align:left; margin-top:6px;"></div>
   </div>
 
   <div class="verbind-sectie" id="kalSectie">
@@ -202,7 +208,7 @@
 <div id="serverScherm">
   <header>
     <span class="badge">RL</span>
-    <div><h1>AR-server</h1><div class="sub">De bridge op de laptop is de server. Hier zie je wat hij in zich heeft en beheer je koppelingen en omgeving. Geen AR nodig. <span style="opacity:.7">· versie 28-10 16:40</span></div></div>
+    <div><h1>AR-server</h1><div class="sub">De bridge op de laptop is de server. Hier zie je wat hij in zich heeft en beheer je koppelingen en omgeving. Geen AR nodig. <span style="opacity:.7">· versie 04-11 13:00</span></div></div>
     <span style="margin-left:auto" class="rij"><span class="sub">Ik ben:</span><button class="klein rolKnop" data-rol="host">Server</button><button class="klein rolKnop" data-rol="client">Client</button></span>
   </header>
   <main>
@@ -219,6 +225,17 @@
       <h2>2 · Echte robotarmen</h2>
       <table><thead><tr><th>Robot</th><th>IP-adres</th><th>Bridge-poort</th><th>Gekoppeld aan</th></tr></thead><tbody id="s_fysiekRijen"><tr><td colspan="4" class="sub">Nog niet verbonden.</td></tr></tbody></table>
       <div class="tip">Elke robot die je bij het starten van de bridge meegeeft staat hier.</div>
+    </section>
+    <section id="s_tcp">
+      <h2>TCP-offset</h2>
+      <div class="tip" style="margin:0 0 10px;">Waar zit het gereedschapspunt (TCP) t.o.v. de flens van de arm? De twin tekent het TCP daar en de bridge zet het met <b>set_tcp</b> op de robot, vlak voor een programma start.</div>
+      <div class="rij" style="gap:14px; align-items:flex-end;">
+        <div><label for="s_tcpx">x (mm)</label><input id="s_tcpx" type="number" step="0.5" style="width:90px;"></div>
+        <div><label for="s_tcpy">y (mm)</label><input id="s_tcpy" type="number" step="0.5" style="width:90px;"></div>
+        <div><label for="s_tcpz">z (mm)</label><input id="s_tcpz" type="number" step="0.5" style="width:90px;"></div>
+        <button id="s_tcpZet">Toepassen</button><button id="s_tcpWis" class="rand">Standaard</button>
+      </div>
+      <div class="stat" id="s_tcpStatus"></div>
     </section>
     <section id="s_koppelingen" class="breed">
       <h2>3 · Koppelingen: virtuele robot ↔ echte robotarm</h2>
@@ -334,6 +351,7 @@ let arOndersteund = false;
 /* ------------------ Verbinding met de bridge ------------------ */
 let ws = null;
 let q = [0,-90,0,-90,0,0];        // laatst bekende gewrichtshoeken (graden) — Home als startwaarde
+let volgDiag = "";
 let nieuweBridgePose = false;     // wordt alleen true als er ECHT een nieuw bericht binnenkomt
 let bridgeStatusTekst = "nog niet verbonden";
 
@@ -380,6 +398,7 @@ function sluitFysVerbindingen(alleen){
 function onderhoudFysVerbindingen(){
   if(!wsOpen() || !koppelOntvangen){ sluitFysVerbindingen(); return; }
   const nodig = new Set(Object.values(koppelingen).filter(n => n !== null && n !== hoofdNr() && fysInfo(n)));
+  for(const it of omgItems) if(it.as && typeof asNrVan === "function"){ const n = asNrVan(it); if(n !== null && n !== hoofdNr() && fysInfo(n)) nodig.add(n); }   // de controller van een slede
   sluitFysVerbindingen(nodig);
   for(const nr of nodig){
     const f = fysVan(nr), url = fysUrl(nr); if(!url) continue;
@@ -397,10 +416,12 @@ setInterval(onderhoudFysVerbindingen, 2000);
 /* wat een echte robot meldt: houding, grijper en voortgang van zijn programma — zelfde berichten, ongeacht via welke verbinding */
 function verwerkRobotBericht(nr, msg){
   const f = fysVan(nr);
-  if(msg.type === "joints" && Array.isArray(msg.q)){ f.q = msg.q.map(r => r*180/Math.PI); f.nieuw = true; }
-  if(msg.type === "grijperstatus" && typeof msg.open === "boolean" && volgtRobot){
+  if(msg.type === "joints" && Array.isArray(msg.q)){ const qn = msg.q.map(r => r*180/Math.PI); if(!f.q || qn.some((x, i) => Math.abs(x - f.q[i]) > 0.02)) f.tijdVerandert = performance.now(); f.stil = false; f.q = qn; f.nieuw = true; f.n = (f.n || 0) + 1; f.tijdLaatst = performance.now(); }
+  if(msg.type === "besturing") f.lokaal = !!msg.lokaal;
+  if(msg.type === "status" && msg.robot) f.stil = msg.robot === "stil" || msg.robot === "verbroken";
+  if(msg.type === "grijperstatus" && typeof msg.open === "boolean"){
     const sl = slotVoorNr(nr);
-    if(sl === actiefSlot()) grijperOpenTest = msg.open; else if(sl) sl.open = msg.open;
+    if(!sl || !volgNu(sl)){ /* LOS: de live robot overschrijft je eigen werk niet */ } else if(sl === actiefSlot()) grijperOpenTest = msg.open; else if(sl) sl.open = msg.open;
   }
   if(msg.type === "asPositie" && isFinite(+msg.mm)){
     for(const it of omgItems) if(it.as && it.as.echt && (it.as.nr === undefined || it.as.nr === nr)){ it.as.echtRuw = +msg.mm; it.as.echtPos = asVanEcht(it.as, +msg.mm); it.as.echtTijd = performance.now(); }
@@ -417,6 +438,9 @@ function verwerkRobotBericht(nr, msg){
     else if(msg.status === "fout") f.voortgang = { wp, status:"fout", fout: msg.fout || "", tijd: performance.now() };
   }
 }
+/* draait er een programma op de echte robot, dan volgt de twin die robot altijd, ook als VOLGT op LOS staat (anders blijft de twin stilstaan terwijl de echte arm beweegt) */
+const robotProgrammaBezig = sl => { const v = voortgangVan(sl); return v.status === "bezig" && performance.now() - v.tijd < 120000; };
+const volgNu = sl => volgtRobot || robotProgrammaBezig(sl);
 function voortgangVan(sl){ const nr = sl ? koppelNr(sl.id) : null; return nr === null ? { wp:null, status:null, tijd:0 } : fysVan(nr).voortgang; }
 function verwerkKoppelingen(msg){
   koppelingen = {};
@@ -516,7 +540,8 @@ function verbindMetBridge(){
     if(msg.type === "melding" && typeof msg.tekst === "string"){ sessieMelding = msg.tekst; sessieMeldingTot = performance.now() + 8000; }
     if(msg.type === "sessieGesloten") sessieGesloten(msg.door);
     /* voortgang van het programma op de echte robot (de bridge stuurt dit naar iedereen) */
-    if(msg.type === "progvoortgang" || msg.type === "freedriveStatus" || msg.type === "error" || msg.type === "asPositie") verwerkRobotBericht(hoofdNr(), msg);
+    if(msg.type === "progvoortgang" || msg.type === "freedriveStatus" || msg.type === "error" || msg.type === "asPositie" || msg.type === "status" || msg.type === "besturing") verwerkRobotBericht(hoofdNr(), msg);
+    if(msg.type === "tcpOffset"){ tcpOffMm = Array.isArray(msg.mm) ? msg.mm.map(Number) : null; tcpVeldenBijwerken(); }
   };
 }
 verbindBtn.addEventListener("click", verbindMetBridge);
@@ -555,7 +580,7 @@ let kalibratieStap = null, vloerY = null, kalibratieKlaarTot = 0;
 /* arm van een ander (wordt zacht gevolgd zolang hij beweegt) en wat wij zelf als laatste stuurden */
 let armAnderPerSlot = {};       // robot-id -> {q, open, van, tijd}: iemand anders beweegt die arm
 let snelSpawnGevraagd = false, laatsteLegePinch = 0, hudHerplaats = false;
-const klap = { open: -1e9, laatste: -1e9, d: null, t: 0 };
+const klap = { open: -1e9, laatste: -1e9, d: null, t: 0, palmen: false };
 let omgWisGewapendTot = 0;
 let robotVoortgang = { wp:null, status:null, tijd:0 };   // welk waypoint de echte robot nu uitvoert
 let stappenScroll = 0;                                    // eerste zichtbare regel in de stappenlijst
@@ -723,14 +748,31 @@ tekenSmileyKnoppen();
 const werkBestandEl = document.getElementById("werkBestand"), werkAnkerEl = document.getElementById("werkAnker");
 const werkStatusEl = document.getElementById("werkStatus"), werkWisEl = document.getElementById("werkWis");
 const WERK_VELDEN = ["id","soort","naam","x","y","z","rx","ry","rz","b","d","h","kleur","q","montage","ouder","sensorType","asSlag","asPos","plaatL","plaatDik","asSnelheid","asAcc","asDec","asOffset","asOmkeer","asVia","asReg","asPoort","asProg","draagt","qrId"];
+let werkRuw = null;         // het hele ingelezen bestand (voor export: alles wat we niet aanraken blijft behouden)
 let werkGelezen = null;     // laatst gelezen bestand (alleen de velden die we nodig hebben)
 function compacteerWerkruimte(d){
   const lijst = (Array.isArray(d.objecten) ? d.objecten : []).filter(o => o && typeof o === "object" && typeof o.soort === "string");
-  return lijst.map(o => {
+  const uit = lijst.map(o => {
     const k = {};
     for(const v of WERK_VELDEN) if(o[v] !== undefined) k[v] = o[v];
     return k;
   });
+  /* in de werkruimte beweegt alles mee dat met een koppeling op de plaat (Boven) staat, en wat daar weer aan hangt: neem dat op in draagt */
+  const mates = (Array.isArray(d.mates) ? d.mates : []).filter(m => m && m.a !== undefined && m.b !== undefined);
+  for(const k of uit){
+    if(k.soort !== "slede") continue;
+    const id = String(k.id), set = new Set((Array.isArray(k.draagt) ? k.draagt : []).map(String)), rij = [id], gezien = new Set(rij);
+    while(rij.length){
+      const cur = rij.shift();
+      for(const m of mates){
+        const a = String(m.a), b = String(m.b);
+        if(a !== cur || gezien.has(b) || (cur === id && m.fa !== "+z" && m.fa !== "mp")) continue;
+        gezien.add(b); set.add(b); rij.push(b);
+      }
+    }
+    set.delete(id); k.draagt = [...set];
+  }
+  return uit;
 }
 const rad = g => (+g || 0) * Math.PI/180;
 function matDrie(rx, ry, rz){          // Rz * Ry * Rx, 3x3 rij-voor-rij
@@ -749,10 +791,12 @@ const r4 = x => Math.round(x*10000)/10000;
 const asKlem = (w, a, b) => Math.min(b, Math.max(a, w));
 function asUit(o){
   const n = (v, d) => (v !== undefined && v !== null && v !== "" && isFinite(+v)) ? +v : d;
-  const slag = asKlem(n(o.asSlag, 1500), 900, 2000), pos = asKlem(n(o.asPos, 0), 0, slag);
-  return { slag, pos, doel: asKlem(n(o.asDoel, pos), 0, slag), plaatL: Math.max(50, n(o.plaatL, 300)), plaatDik: Math.max(5, n(o.plaatDik, 20)),
+  /* uit een werkruimte-bestand heten de velden asSlag, asPos, …; in de gedeelde omgeving (van een andere bril) slag, pos, …: allebei lezen */
+  const v2 = (a, b) => o[a] !== undefined ? o[a] : o[b];
+  const slag = asKlem(n(v2("asSlag", "slag"), 1500), 900, 2000), pos = asKlem(n(v2("asPos", "pos"), 0), 0, slag);
+  return { slag, pos, doel: asKlem(n(v2("asDoel", "doel"), pos), 0, slag), plaatL: Math.max(50, n(o.plaatL, 300)), plaatDik: Math.max(5, n(o.plaatDik, 20)),
     snelheid: Math.max(1, n(o.asSnelheid !== undefined ? o.asSnelheid : o.snelheid, 300)), acc: n(o.asAcc !== undefined ? o.asAcc : o.acc, 0.5), dec: n(o.asDec !== undefined ? o.asDec : o.dec, 0.5),
-    offset: n(o.asOffset !== undefined ? o.asOffset : o.offset, -slag/2), omkeer: !!(o.asOmkeer !== undefined ? o.asOmkeer : o.omkeer),
+    offset: n(o.asOffset !== undefined ? o.asOffset : o.offset, 0), omkeer: !!(o.asOmkeer !== undefined ? o.asOmkeer : o.omkeer),
     via: ["sim","register","bridge"].includes(o.asVia !== undefined ? o.asVia : o.via) ? (o.asVia !== undefined ? o.asVia : o.via) : "lezen",
     reg: Math.round(n(o.asReg !== undefined ? o.asReg : o.reg, 24)), poort: Math.round(n(o.asPoort !== undefined ? o.asPoort : o.poort, 30405)),
     prog: String(o.asProg !== undefined ? o.asProg : (o.prog !== undefined ? o.prog : "slideoutput.urp")).slice(0, 60) };
@@ -782,6 +826,12 @@ function itemsUitWerkruimte(objecten, ankerId){
       const drager = new Set((Array.isArray(o.draagt) ? o.draagt : []).map(String));
       for(const x of objecten) if(x && x.ouder === o.id) drager.add(String(x.id));
       it.draagt = [...drager].map(id => id === String(anker.id) ? "r0" : id).filter(id => id !== it.id).slice(0, 40);
+      /* aan welke UR-controller hangt de slede? (zoals in de werkruimte: de robot die onder dezelfde controller hangt). Daar draait de URCap, daar gaan de opdrachten heen. */
+      for(let p = o.ouder, k = 0; p !== undefined && p !== null && p !== "" && k < 20 && !it.ctl; k++){
+        const rb = objecten.find(x => x.soort === "robot" && x.ouder === p);
+        if(rb) it.ctl = String(rb.id) === String(anker.id) ? "r0" : String(rb.id);
+        else { const q = objecten.find(x => x.id === p); p = q ? q.ouder : null; }
+      }
     }
     if(o.soort === "qr"){
       /* QR uit de twin: object-assen = marker-assen (x rechts, y beeld-boven, z voorkant). Zet om naar modus + draaiing; qrMatrix maakt de stand weer exact. */
@@ -804,6 +854,10 @@ function omgStatusTekst(){
   const nu = omgItems.length;
   werkStatusEl.textContent = nu ? (nu + " onderdelen in de omgeving" + (omgVan ? " (van " + omgVan + ")" : "") + ". Ijk-robot: " + omgNaam0 + ".") : "Nog geen werkruimte geladen.";
   werkWisEl.style.display = nu && magBeheren() ? "" : "none";
+  document.getElementById("werkExport").style.display = nu ? "" : "none";
+  const heeftBl = omgItems.some(x => x.soort === "blok");
+  document.getElementById("blokVastBtn").style.display = heeftBl && magBeheren() ? "" : "none";
+  document.getElementById("blokTerugBtn").style.display = heeftBl && magBeheren() ? "" : "none";
 }
 let r0Schuif = [0, 0, 0];          // de ijk-robot staat op een rail: zoveel (in de omgeving) is hij verschoven t.o.v. de kalibratiestand
 function asInit(items){
@@ -835,7 +889,8 @@ function slimItem(it){
   const k = { id: it.id, soort: it.soort, naam: it.naam, kleur: it.kleur, b: it.b, d: it.d, h: it.h, montage: it.montage, m: it.m.map(r4) };
   if(it.q) k.q = it.q.map(x => Math.round(x*100)/100);
   if(it.qr) k.qr = it.qr;
-  if(it.as){ k.as = { ...it.as, pos: Math.round(it.as.pos*10)/10, doel: Math.round(it.as.doel*10)/10 }; delete k.as.pos0; delete k.as.echt; delete k.as.echtPos; delete k.as.echtRuw; delete k.as.echtTijd; delete k.as.nr; delete k.as.beweegt; delete k.as.sleutel; delete k.as.sleutelWs; k.draagt = (it.draagt || []).slice(0, 40); }
+  if(it.start) k.start = it.start.map(r4);
+  if(it.as){ k.as = { ...it.as, pos: Math.round(it.as.pos*10)/10, doel: Math.round(it.as.doel*10)/10 }; delete k.as.pos0; delete k.as.echt; delete k.as.echtPos; delete k.as.echtRuw; delete k.as.echtTijd; delete k.as.nr; delete k.as.beweegt; delete k.as.sleutel; delete k.as.sleutelWs; k.draagt = (it.draagt || []).slice(0, 40); if(it.ctl) k.ctl = it.ctl; }
   return k;
 }
 function stuurOmgeving(){
@@ -846,8 +901,9 @@ function schoonItem(o){
   if(!o || typeof o !== "object" || typeof o.soort !== "string" || !Array.isArray(o.m) || o.m.length !== 16 || o.m.some(x => typeof x !== "number" || !isFinite(x))) return null;
   return { id: String(o.id).slice(0, 40), soort: o.soort.slice(0, 20), naam: String(o.naam || o.id).slice(0, 24), kleur: /^#[0-9a-fA-F]{6}$/.test(o.kleur) ? o.kleur : "#8a929c",
     b: +o.b || 50, d: +o.d || 50, h: +o.h || 50, montage: +o.montage || 0, q: Array.isArray(o.q) && o.q.length === 6 ? o.q.map(Number) : undefined, m: o.m.slice(),
+    ...(Array.isArray(o.start) && o.start.length === 16 && o.start.every(x => typeof x === "number" && isFinite(x)) ? { start: o.start.slice() } : {}),
     ...(o.soort === "qr" ? { qr: { modus: o.qr && o.qr.modus === "rechtop" ? "rechtop" : "plat", yaw: +(o.qr && o.qr.yaw) || 0 } } : {}),
-    ...(o.soort === "slede" && o.as && typeof o.as === "object" ? { as: asUit(o.as), draagt: (Array.isArray(o.draagt) ? o.draagt : []).map(x => String(x).slice(0, 40)).slice(0, 40) } : {}) };
+    ...(o.soort === "slede" && o.as && typeof o.as === "object" ? { as: asUit(o.as), draagt: (Array.isArray(o.draagt) ? o.draagt : []).map(x => String(x).slice(0, 40)).slice(0, 40), ...(typeof o.ctl === "string" && o.ctl ? { ctl: o.ctl.slice(0, 40) } : {}) } : {}) };
 }
 function importeerGelezen(){
   const res = werkGelezen ? itemsUitWerkruimte(werkGelezen, werkAnkerEl.value) : null;
@@ -864,7 +920,7 @@ werkBestandEl.addEventListener("change", async () => {
     if(!objecten.length) throw new Error("er staan geen onderdelen in dit bestand");
     const robots = objecten.filter(o => o.soort === "robot");
     if(!robots.length) throw new Error("er staat geen robot in deze werkruimte, en de robot is het ijkpunt");
-    werkGelezen = objecten;
+    werkGelezen = objecten; werkRuw = d;
     werkAnkerEl.textContent = "";
     robots.forEach(r => { const op = document.createElement("option"); op.value = r.id; op.textContent = r.naam || r.id; werkAnkerEl.appendChild(op); });
     importeerGelezen();
@@ -875,7 +931,60 @@ werkBestandEl.addEventListener("change", async () => {
   werkBestandEl.value = "";
 });
 werkAnkerEl.addEventListener("change", importeerGelezen);
-werkWisEl.addEventListener("click", () => { werkGelezen = null; werkAnkerEl.textContent = ""; zetOmgeving([], "Robot 1", "", true); });
+werkWisEl.addEventListener("click", () => { werkGelezen = null; werkRuw = null; werkAnkerEl.textContent = ""; zetOmgeving([], "Robot 1", "", true); });
+
+/* werkruimte exporteren: het ingelezen bestand blijft intact; alleen wat in AR nieuw, verplaatst of verwijderd is, wordt aangepast */
+function omgNaarWerk(m, Rr, pr){
+  const M3 = [[m[0], m[4], m[8]], [m[1], m[5], m[9]], [m[2], m[6], m[10]]];
+  const Rw = mat3Mul(Rr, mat3Mul(mat3T(C_WERK), mat3Mul(M3, C_WERK)));
+  const t = mat3Vec(Rr, mat3Vec(mat3T(C_WERK), [m[12], m[13], m[14]]));
+  const ry = Math.asin(Math.max(-1, Math.min(1, -Rw[2][0])));
+  let rx, rz;
+  if(Math.abs(Rw[2][0]) < 0.99999){ rx = Math.atan2(Rw[2][1], Rw[2][2]); rz = Math.atan2(Rw[1][0], Rw[0][0]); }
+  else { rz = 0; rx = Math.atan2(-Rw[1][2], Rw[1][1]); }
+  const g = v => Math.round(v*18000/Math.PI)/100, mm = v => Math.round(v*10000)/10;
+  return { x: mm(pr[0] + t[0]), y: mm(pr[1] + t[1]), z: mm(pr[2] + t[2]), rx: g(rx), ry: g(ry), rz: g(rz) };
+}
+function werkruimteExport(){
+  let d = werkRuw ? JSON.parse(JSON.stringify(werkRuw)) : { versie: 2, objecten: [{ id: "o1", soort: "robot", naam: omgNaam0, x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, b: 170, d: 170, h: 0, kleur: "#8a929c", montage: Math.round(sokkelNuM*1000), q: [0,-90,0,-90,0,0] }],
+    poses: [], programma: [], regels: [], mates: [], mateTeller: 1, regelsAan: false, snelheid: 50, volgId: 2, stapTeller: 1, bekabeling: true };
+  if(!Array.isArray(d.objecten)) return "Dit bestand heeft geen onderdelen.";
+  const anker = d.objecten.find(o => o && o.id === (werkRuw ? werkAnkerEl.value : "o1"));
+  if(!anker) return "De ijk-robot staat niet meer in het bestand.";
+  const Rr = matDrie(rad(anker.rx), rad(anker.ry), rad(anker.rz)), pr = [(+anker.x||0)/1000, (+anker.y||0)/1000, (+anker.z||0)/1000 + sokkelNuM];
+  let maxId = Math.max(0, ...d.objecten.map(o => +String(o && o.id).replace(/\D/g, "") || 0), (+d.volgId || 1) - 1);
+  const behoud = new Set([anker.id]), nieuw = [], teller = { nieuw: 0, verplaatst: 0, weg: 0 };
+  for(const it of omgItems){
+    let m = (it.soort === "blok" && it.start) ? it.start : it.m, pos = m;
+    let raw = null;
+    if(it.soort === "qr"){
+      raw = d.objecten.find(o => o && o.soort === "qr" && (String(o.qrId || "qr1").replace(/[|\s]/g, "") || "qr1") === it.id);
+      pos = [m[0], m[1], m[2], 0, m[8], m[9], m[10], 0, -m[4], -m[5], -m[6], 0, m[12] - m[8]*0.002, m[13] - m[9]*0.002, m[14] - m[10]*0.002, 1];    // marker-assen → object-assen van de werkruimte
+    } else raw = d.objecten.find(o => o && o.id === it.id);
+    const p = omgNaarWerk(pos, Rr, pr);
+    if(raw){
+      behoud.add(raw.id);
+      const verschil = Math.hypot(p.x - (+raw.x||0), p.y - (+raw.y||0), p.z - (+raw.z||0)) > 0.8 || ["rx","ry","rz"].some(k => Math.abs(((p[k] - (+raw[k]||0)) % 360 + 540) % 360 - 180) > 0.06);
+      if(verschil){ Object.assign(raw, p); teller.verplaatst++; }
+    } else {
+      const id = "o" + (++maxId); behoud.add(id);
+      const o = { id, soort: it.soort, naam: it.soort === "qr" ? "QR-code" : it.naam, ...p, b: it.b, d: it.d, h: it.h, kleur: it.kleur };
+      if(it.soort === "qr"){ o.qrId = it.id; o.d = o.b; o.h = 2; }
+      if(it.soort === "robot"){ o.montage = it.montage || 0; if(Array.isArray(it.q)) o.q = it.q.slice(); }
+      nieuw.push(o); teller.nieuw++;
+    }
+  }
+  d.objecten.forEach(o => { if(o && !behoud.has(o.id)) teller.weg++; });
+  d.objecten = d.objecten.filter(o => !o || behoud.has(o.id)).concat(nieuw);
+  d.volgId = Math.max(+d.volgId || 1, maxId + 1);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(d)], { type: "application/json" })); a.download = "robolab-werkruimte-uit-AR.json";
+  document.body.appendChild(a); a.click(); a.remove();
+  return "Geëxporteerd: " + teller.nieuw + " nieuw, " + teller.verplaatst + " verplaatst, " + teller.weg + " verwijderd." + (werkRuw ? "" : " Let op: er was geen origineel bestand ingelezen, dus dit bestand bevat alleen de robot en de onderdelen uit AR (geen programma's of controllers).");
+}
+document.getElementById("werkExport").addEventListener("click", () => { const t = werkruimteExport(); document.getElementById("werkExportTekst").textContent = t; });
+document.getElementById("blokVastBtn").addEventListener("click", () => { document.getElementById("werkExportTekst").textContent = blokVast(); });
+document.getElementById("blokTerugBtn").addEventListener("click", () => { document.getElementById("werkExportTekst").textContent = blokTerug(); });
 
 /* ------------------ Sessies in de buurt ------------------
    Een browser kan niet zelf het netwerk afzoeken. De bridges melden zich daarom aan bij de sessie-server
@@ -1130,6 +1239,14 @@ function losIKOp(qGradenStart, doelPositie, ankerMatrix, iteraties=8){
 const D1=0.1625, A2=0.425, A3=0.3922, D4=0.1333, D5=0.0997, D6=0.0996;
 const H90 = Math.PI/2;
 const GRIP_L = 0.085;
+let tcpOffMm = null;      // TCP-offset t.o.v. de flens (mm), ingesteld op de server; null = standaard (grijperlengte)
+const lokaleBesturing = () => { const kn = koppelNr(actiefSlot().id); return kn !== null && !!fysVan(kn).lokaal; };
+const lokaalVoor = sl => { const kn = koppelNr(sl.id); return kn !== null && !!fysVan(kn).lokaal; };
+function tcpVeldenBijwerken(){
+  const v = tcpOffMm || [0, 0, GRIP_L*1000];
+  ["x","y","z"].forEach((a, i) => { const el = document.getElementById("s_tcp" + a); if(el && document.activeElement !== el) el.value = Math.round(v[i]*10)/10; });
+  const st = document.getElementById("s_tcpStatus"); if(st) st.textContent = tcpOffMm ? "Ingesteld op de robot: x " + tcpOffMm[0] + ", y " + tcpOffMm[1] + ", z " + tcpOffMm[2] + " mm" : "Standaard (grijperlengte " + Math.round(GRIP_L*1000) + " mm, niet naar de robot gestuurd)";
+}
 
 function forwardKinematica(qDeg, ankerMatrix){
   const qq = qDeg.map(d => d*Math.PI/180);
@@ -1155,7 +1272,7 @@ function forwardKinematica(qDeg, ankerMatrix){
   reeks.push(m);                                                   // 6
   m = matVermenigvuldig(m, matTranslatie(0,0,D6));
   reeks.push(m);                                                   // 7: flens
-  m = matVermenigvuldig(m, matTranslatie(0,0,GRIP_L));
+  m = matVermenigvuldig(m, tcpOffMm ? matTranslatie(tcpOffMm[0]/1000, tcpOffMm[1]/1000, tcpOffMm[2]/1000) : matTranslatie(0,0,GRIP_L));
   reeks.push(m);                                                   // 8: tcp
   return reeks;                                                    // elke stap = volledige 4x4-matrix, niet alleen positie
 }
@@ -1747,6 +1864,7 @@ function kiesRobot(i){
   robotSturenGewapend = false; wissenGewapend = false; stappenScroll = 0;
 }
 function zetAfspelen(sl, aan){
+  if(aan && blokkenLijst().some(x => x.start)) blokTerug();
   if(sl === actiefSlot()){ afspelenActief = aan && programmaStappen.length >= 2; afspelenIndex = 0; afspelenStartTijd = performance.now(); }
   else { sl.afspelen = aan && sl.stappen.length >= 2; sl.aIndex = 0; sl.aStart = performance.now(); }
 }
@@ -1768,7 +1886,7 @@ function tickSlots(t){
     } else {
       const a = armAnderVoor(sl.id);
       if(a){ sl.q = sl.q.map((v, i) => v + (a.q[i] - v) * 0.4); sl.open = a.open; }
-      else if(volgtRobot && koppelNr(sl.id) !== null && fysVan(koppelNr(sl.id)).nieuw){ const f = fysVan(koppelNr(sl.id)); sl.q = f.q.slice(); f.nieuw = false; }
+      else if(volgNu(sl) && koppelNr(sl.id) !== null && fysVan(koppelNr(sl.id)).nieuw){ const f = fysVan(koppelNr(sl.id)); sl.q = f.q.slice(); f.nieuw = false; }
     }
   }
 }
@@ -1850,6 +1968,11 @@ function tekenWerkruimte(viewMatrix, projMatrix, E){
       doos(basis, sq*0.2, sq*0.2, 0.002, -sq*0.72, sq*0.72, 0.002, [0.1,0.1,0.1], 0.8);          // linksboven = bovenkant van de QR
     } else if(it.soort === "cad"){
       doos(basis, b, h/2, d, 0, h/2, 0, [0.6,0.65,0.72], 0.45);
+    } else if(it.soort === "blok"){
+      doos(basis, b, h/2, d, 0, h/2, 0, kl);
+      if(it.start && Math.hypot(it.start[12] - it.m[12], it.start[13] - it.m[13], it.start[14] - it.m[14]) > 0.01){      // spookbeeld op de vastgelegde plek
+        doos(matVermenigvuldig(E, new Float32Array(it.start)), b, h/2, d, 0, h/2, 0, kl, 0.22);
+      }
     } else {
       doos(basis, b, h/2, d, 0, h/2, 0, WERK_KLEUR[it.soort] && it.soort !== "blok" && it.soort !== "lamp" ? WERK_KLEUR[it.soort] : kl);
     }
@@ -1894,6 +2017,75 @@ function draaiGekozenItem(graden){
   const it = omgItems.find(x => x.id === omgSelectie); if(!it || !magBeheren()) return;
   const m = matVermenigvuldig(new Float32Array(it.m), matRotatieY(graden*Math.PI/180));
   it.m = Array.from(m, r4); it._m = null; omgVuil = true;
+}
+
+/* ------------------ Blokjes: de robot pakt ze op, vastleggen en terugzetten ------------------
+   Een blokje (soort "blok") dat tussen de vingers zit op het moment dat de grijper sluit, gaat mee met de grijper en blijft er tot hij opent.
+   Bij loslaten zakt het blokje op de ondergrond eronder (tafel, doelplek, ander blokje of de vloer) en staat het weer recht.
+   Alleen de host rekent dit uit; de anderen krijgen de nieuwe plekken via de omgeving. "Vastleggen" bewaart de plek van alle blokjes
+   (it.start); "terugzetten" zet ze daar weer neer. Het afspelen van een programma doet dat automatisch bij de start. */
+const BLOK_GREEP = 0.07, BLOK_RAAK = 0.055;
+const blokkenLijst = () => omgItems.filter(x => x.soort === "blok");
+function blokVast(){
+  if(!magBeheren()) return "Alleen de host kan blokjes vastleggen.";
+  const l = blokkenLijst(); if(!l.length) return "Er zijn geen blokjes om vast te leggen.";
+  l.forEach(it => { it.start = it.m.slice(); });
+  omgVuil = true; return "✓ " + l.length + " blokje" + (l.length === 1 ? "" : "s") + " vastgelegd. Bij een reset komen ze hier terug.";
+}
+function blokTerug(){
+  if(!magBeheren()) return "Alleen de host kan blokjes terugzetten.";
+  robotSlots.forEach(sl => { sl.draagt = null; });
+  const l = blokkenLijst().filter(it => it.start); if(!l.length) return "Er zijn nog geen blokjes vastgelegd.";
+  l.forEach(it => { it.m = it.start.slice(); it._m = null; });
+  omgVuil = true; return "↺ " + l.length + " blokje" + (l.length === 1 ? "" : "s") + " teruggezet.";
+}
+function blokOndergrond(it, c, onderkant){
+  let top = -sokkelNuM;
+  for(const x of omgItems){
+    if(x === it || !["tafel","zone","blok","plc","sensor","cad","urctl"].includes(x.soort)) continue;
+    if(robotSlots.some(sl => sl.draagt && sl.draagt.id === x.id)) continue;
+    const inv = matInverteerRigide(new Float32Array(x.m)), lc = matVecPunt(inv, c);
+    const hx = Math.max(1, +x.b || 50)/2000 + 0.01, hz = Math.max(1, +x.d || 50)/2000 + 0.01;
+    if(Math.abs(lc[0]) > hx || Math.abs(lc[2]) > hz) continue;
+    const t = x.m[13] + x.m[5]*Math.max(1, +x.h || 50)/1000;
+    if(t <= onderkant + 0.05 && t > top) top = t;
+  }
+  return top;
+}
+function blokLos(it){
+  const hh = Math.max(it.h || 55, 2)/2000, c = itemCentrumLokaal(it);
+  let xh = [it.m[0], 0, it.m[2]]; if(Math.hypot(xh[0], xh[2]) < 0.3) xh = [it.m[8], 0, it.m[10]];
+  const l = Math.hypot(xh[0], xh[2]) || 1; xh = [xh[0]/l, 0, xh[2]/l];
+  const top = blokOndergrond(it, c, c[1] - hh);
+  it.m = [xh[0], 0, xh[2], 0, 0, 1, 0, 0, -xh[2], 0, xh[0], 0, c[0], top, c[2], 1].map(r4); it._m = null;
+}
+function blokkenTick(){
+  if(!magBeheren() || !omgItems.length || !robotSlots.length) return;
+  const Ei = matInverteerRigide(omgevingM()); let wijz = false;
+  for(const sl of robotSlots){
+    const open = !!slotOpen(sl), mats = forwardKinematica(slotQ(sl), robotM(sl));
+    const G = matVermenigvuldig(matVermenigvuldig(Ei, mats[7]), matTranslatie(0, 0, BLOK_GREEP));
+    if(sl.draagt){
+      const it = omgItems.find(x => x.id === sl.draagt.id);
+      if(!it) sl.draagt = null;
+      else if(open){ blokLos(it); sl.draagt = null; wijz = true; }
+      else { it.m = Array.from(matVermenigvuldig(G, sl.draagt.rel), r4); it._m = null; wijz = true; }
+    } else if(!open && sl.vorigOpen === true){
+      let best = null, bd = BLOK_RAAK;
+      for(const it of blokkenLijst()){
+        if(robotSlots.some(o => o.draagt && o.draagt.id === it.id)) continue;
+        const c = itemCentrumLokaal(it), d = Math.hypot(c[0] - G[12], c[1] - G[13], c[2] - G[14]);
+        if(d < bd){ bd = d; best = it; }
+      }
+      if(best){
+        const rel = matVermenigvuldig(matInverteerRigide(G), new Float32Array(best.m)), hh = Math.max(best.h || 55, 2)/2000;
+        rel[12] = -rel[4]*hh; rel[13] = -rel[5]*hh; rel[14] = -rel[6]*hh;      // het midden van het blokje komt precies tussen de vingers
+        sl.draagt = { id: best.id, rel }; wijz = true;
+      }
+    }
+    sl.vorigOpen = open;
+  }
+  if(wijz) omgVuil = true;
 }
 
 /* ------------------ Vensters: per robot, en jouw eigen snelle venster ------------------ */
@@ -1945,7 +2137,7 @@ function robotPaneelBij(sl){
   const mag = magKoppelen();
   const sig = [sl.naam, sl.id === "r0" ? "L" : "V", act ? 1 : 0, slotJsonVan(st), sel, speel ? 1 : 0, huidig,
     kNr, kInfo ? kInfo.ip + kInfo.naam : "", kNr !== null && fysBereikbaar(kNr) ? 1 : 0, sl.kand, mag ? 1 : 0, koppelOntvangen ? 1 : 0, opties.length,
-    performance.now() < (sl.sturenTot || 0) ? 1 : 0, sl.fd ? 1 : 0, performance.now() < (sl.fdTot || 0) ? 1 : 0].join("|");
+    performance.now() < (sl.sturenTot || 0) ? 1 : 0, sl.fd ? 1 : 0, performance.now() < (sl.fdTot || 0) ? 1 : 0, lokaalVoor(sl) ? 1 : 0].join("|");
   if(sig === p.sig) return p;
   p.sig = sig;
   const g = p.g;
@@ -1954,6 +2146,7 @@ function robotPaneelBij(sl){
   g.strokeStyle = act ? PK.accent : PK.lijn; g.lineWidth = act ? 5 : 3; tekenAfgerondRechthoek(g, 2, 2, RP_B - 4, RP_H - 4, 21); g.stroke();
   g.fillStyle = PK.tekst; g.font = "bold 30px Arial, sans-serif"; g.textBaseline = "top";
   g.fillText(String(sl.naam).slice(0, 18), 24, 20);
+  if(lokaalVoor(sl)){ g.fillStyle = PK.warn; g.font = "bold 16px Arial, sans-serif"; g.textAlign = "right"; g.fillText("LOCAL CONTROL", RP_B - 62, 22); g.textAlign = "left"; }
   g.fillStyle = kNr !== null ? PK.ur : PK.gedempt; g.font = "600 18px Arial, sans-serif";
   g.fillText((kNr !== null ? "⛓ " + (kInfo ? kInfo.naam + " · " + kInfo.ip : "echte robot " + kNr) : "virtueel") + " · " + st.length + " stap" + (st.length === 1 ? "" : "pen"), 24, 62);
   if(kNr !== null){ g.fillStyle = fysBereikbaar(kNr) ? PK.ok : PK.warn; g.beginPath(); g.arc(RP_B - 36, 36, 9, 0, Math.PI*2); g.fill(); g.font = "600 13px Arial, sans-serif"; g.textAlign = "right"; g.fillText(fysBereikbaar(kNr) ? "verbonden" : "niet bereikbaar", RP_B - 52, 29); g.textAlign = "left"; }
@@ -1970,6 +2163,8 @@ function robotPaneelBij(sl){
     { naam:"robot", label: performance.now() < (sl.sturenTot || 0) ? "BEVESTIG?" : "→ ROBOT", x:20, y:352, w:250, h:84 },
     { naam:"freedrive", label: sl.fd ? "FREEDRIVE: AAN" : (performance.now() < (sl.fdTot || 0) ? "BEVESTIG?" : "FREEDRIVE"), x:290, y:352, w:250, h:84 },
   ];
+  p.knoppen.push({ naam:"sleep", x:0, y:0, w:RP_B - 60, h:56 });
+  g.fillStyle = PK.gedempt; g.font = "600 14px Arial, sans-serif"; g.textAlign = "right"; g.fillText("⠿ pak hier vast om te verplaatsen", RP_B - 62, 90); g.textAlign = "left";
   pKnop(g, p.knoppen[0], speel, PK.ok); pKnop(g, p.knoppen[1], act, PK.accent);
   pKnop(g, p.knoppen[2], performance.now() < (sl.sturenTot || 0), PK.warn); pKnop(g, p.knoppen[3], !!sl.fd || performance.now() < (sl.fdTot || 0), PK.warn);
   if(mag){
@@ -1984,10 +2179,10 @@ function robotPaneelBij(sl){
 const snel = { aan: false, pos: [0,0,0], rot: null, paneel: null };
 const SN_B = 640, SN_PX = 0.0005;
 function snelPaneelBij(){
-  const rijen = Math.min(6, robotSlots.length), H = 80 + rijen*84 + 84;
+  const rijen = Math.min(6, robotSlots.length), heeftBl = omgItems.some(x => x.soort === "blok"), H = 80 + rijen*84 + 84 + (heeftBl ? 72 : 0);
   if(!snel.paneel || snel.paneel.pxH !== H) snel.paneel = maakPaneel(SN_B, H);
   const p = snel.paneel;
-  const sig = robotSlots.map(sl => [sl.naam, sl === actiefSlot() ? 1 : 0, (sl === actiefSlot() ? programmaStappen : sl.stappen).length, speeltAf(sl) ? 1 : 0, huidigWpVan(sl)].join(",")).join(";");
+  const sig = robotSlots.map(sl => [sl.naam, sl === actiefSlot() ? 1 : 0, (sl === actiefSlot() ? programmaStappen : sl.stappen).length, speeltAf(sl) ? 1 : 0, huidigWpVan(sl)].join(",")).join(";") + "|" + heeftBl + (omgItems.some(x => x.start) ? 1 : 0);
   if(sig === p.sig) return p;
   p.sig = sig;
   const g = p.g;
@@ -2009,6 +2204,10 @@ function snelPaneelBij(){
     pKnop(g, kp, speel, PK.ok); pKnop(g, kk, act, PK.accent);
     p.knoppen.push(kp, kk);
   });
+  if(heeftBl){
+    const b1 = { naam:"blokvast", label:"● BLOKKEN VASTLEGGEN", x:14, y:H - 76 - 68, w:300, h:56 }, b2 = { naam:"blokterug", label:"↺ BLOKKEN TERUG", x:326, y:H - 76 - 68, w:300, h:56 };
+    pKnop(g, b1, false, PK.ok); pKnop(g, b2, false, PK.warn); p.knoppen.push(b1, b2);
+  }
   const yv = H - 76;
   const k1 = { naam:"allesstop", label:"■ ALLES STOP", x:14, y:yv, w:300, h:62 }, k2 = { naam:"sluit", label:"✕ SLUITEN", x:326, y:yv, w:300, h:62 };
   pKnop(g, k1, false); pKnop(g, k2, false);
@@ -2190,7 +2389,32 @@ function tickSleden(t){
   }
 }
 /* welke bridge-verbinding hoort bij deze rail? die van de robot die erop staat (anders de hoofdverbinding) */
+/* welke echte controller (R-nummer) stuurt deze slede? Zelf gekozen op het rail-venster (onthouden op deze bril), anders de controller uit de werkruimte */
+function asNrVan(it){
+  if(it.asNr === undefined){ let v = null; try{ v = localStorage.getItem("ar_slede_nr_" + it.id); }catch(e){} it.asNr = v !== null && v !== "" && isFinite(+v) ? +v : null; }
+  if(it.asNr !== null) return it.asNr;
+  return it.ctl ? koppelNr(it.ctl) : null;
+}
+function wsVoorNr(nr){
+  if(nr === null || nr === undefined) return null;
+  if(nr === hoofdNr()) return wsOpen() ? ws : null;
+  const f = fysStaat[nr];
+  return f && f.ws && f.ws.readyState === WebSocket.OPEN ? f.ws : null;
+}
+function asKiesNr(it){
+  const lijst = fysiekLijst.map(f => f.nr); if(!lijst.length){ meldNu("✗ De bridge meldt geen echte robots: kies een controller zodra de bridge verbonden is."); return; }
+  const nu = asNrVan(it), nieuw = lijst[(Math.max(-1, lijst.indexOf(nu)) + 1) % lijst.length];
+  const a = it.as;
+  if(a.echt){ const oud = wsVoorNr(a.nr); try{ if(oud) oud.send(JSON.stringify({ type:"asRegisters", aan:false })); }catch(e){} a.echt = false; }
+  a.echtUit = false; a.sleutel = ""; a.sleutelWs = null; a.nr = nieuw;
+  it.asNr = nieuw; try{ localStorage.setItem("ar_slede_nr_" + it.id, String(nieuw)); }catch(e){}
+  meldNu("Rail hangt nu aan de controller van R" + nieuw + ". Zet die robot op REMOTE control.", 5000);
+}
 function asVerbinding(it){
+  const gekozen = asNrVan(it);
+  if(gekozen !== null){ const w = wsVoorNr(gekozen); return w ? { w, nr: gekozen } : null; }
+  /* bekend aan welke controller de slede hangt: alleen die (een andere controller heeft de URCap van deze slede niet) */
+  if(it.ctl){ const sl = robotSlots.find(x => x.id === it.ctl); if(sl){ const w = wsVoorSlot(sl.id); return w ? { w, nr: koppelNr(sl.id) } : null; } }
   for(const id of it.draagt || []){
     const sl = robotSlots.find(x => x.id === id);
     if(sl){ const w = wsVoorSlot(sl.id); if(w) return { w, nr: koppelNr(sl.id) }; }
@@ -2199,7 +2423,7 @@ function asVerbinding(it){
 }
 function asStuurEcht(it, doel){
   const a = it.as; if(!a.echt) return;
-  const v = asVerbinding(it); if(!v){ meldNu("✗ Geen verbinding met de bridge van de rail: de echte as is niet bewogen."); return; }
+  const v = asVerbinding(it); if(!v){ meldNu("✗ Geen verbinding met de bridge van de rail" + (asNrVan(it) !== null ? " (R" + asNrVan(it) + ")" : "") + ": de echte as is niet bewogen."); return; }
   a.nr = v.nr;
   const sleutel = a.via + "|" + a.poort + "|" + a.reg + "|" + a.prog;
   if(a.sleutelWs !== v.w || a.sleutel !== sleutel){
@@ -2213,7 +2437,7 @@ function asZetDoel(it, doel, stop){
   stuurBridge({ type:"deel", soort:"slede", data:{ id: it.id, doel: a.doel } });
   if(!a.echt && !a.echtUit && asVerbinding(it)) asEchtZet(it, true);        // verbonden met een bridge: de echte rail volgt vanzelf (ECHT zet dit uit)
   asStuurEcht(it, a.doel);
-  meldNu("Rail → " + asTxt(a, a.doel) + " mm" + (a.echt ? " (ook naar de echte as gestuurd)" : " (alleen simulatie)"), 4000);
+  meldNu("Rail → " + asTxt(a, a.doel) + " mm" + (a.echt ? " (ook naar de echte as gestuurd" + (a.nr !== undefined && a.nr !== null ? ", via R" + a.nr : "") + ")" : " (alleen simulatie)"), 4000);
 }
 function asEchtZet(it, stil){
   const a = it.as;
@@ -2233,7 +2457,7 @@ const spId = it => "sp_" + String(it.id).replace(/[^A-Za-z0-9_-]/g, "_");
 function sledePaneelBij(it){
   if(!it.paneel) it.paneel = maakPaneel(SP_B, SP_H);
   const p = it.paneel, a = it.as, echt = !!a.echt, vers = echt && a.echtTijd && performance.now() - a.echtTijd < 1500;
-  const sig = [it.naam, Math.round(a.pos), Math.round(a.doel), a.beweegt ? 1 : 0, echt ? 1 : 0, vers ? 1 : 0, a.via, a.slag, a.offset, a.omkeer ? 1 : 0].join("|");
+  const sig = [it.naam, Math.round(a.pos), Math.round(a.doel), a.beweegt ? 1 : 0, echt ? 1 : 0, vers ? 1 : 0, a.via, a.slag, a.offset, a.omkeer ? 1 : 0, asNrVan(it)].join("|");
   if(sig === p.sig) return p;
   p.sig = sig;
   const g = p.g; g.clearRect(0, 0, SP_B, SP_H);
@@ -2249,14 +2473,15 @@ function sledePaneelBij(it){
   g.fillStyle = PK.paneel; tekenAfgerondRechthoek(g, tx, ty, tb, th, 10); g.fill();
   g.fillStyle = a.beweegt ? PK.accent : "#dfe3ea"; const px = tx + 8 + (tb - 16)*a.pos/a.slag; g.fillRect(px - 9, ty + 4, 18, th - 8);
   g.fillStyle = PK.warn; const dx = tx + 8 + (tb - 16)*a.doel/a.slag; g.fillRect(dx - 2, ty - 6, 4, th + 12);
-  p.knoppen = [];
+  p.knoppen = [{ naam:"sleep", x:0, y:0, w:SP_B, h:56 }];
   const zone = (tb)/11;
   for(let k = 0; k <= 10; k++) p.knoppen.push({ naam:"pos_" + k, x: tx + k*zone, y: ty - 8, w: zone, h: th + 16 });
   const rij = (y, lijst, h) => { const bw = (SP_B - 28 - 6*(lijst.length - 1))/lijst.length; lijst.forEach((k, i) => { k.x = 14 + i*(bw + 6); k.y = y; k.w = bw; k.h = h; p.knoppen.push(k); }); };
-  const r1 = [{ naam:"min100", label:"−10 cm" }, { naam:"min10", label:"−1 cm" }, { naam:"plus10", label:"+1 cm" }, { naam:"plus100", label:"+10 cm" }];
+  const rn = asNrVan(it);
+  const r1 = [{ naam:"min100", label:"−10 cm" }, { naam:"min10", label:"−1 cm" }, { naam:"plus10", label:"+1 cm" }, { naam:"plus100", label:"+10 cm" }, { naam:"ctl", label: rn !== null ? "via R" + rn : "via R?" }];
   const r2 = [{ naam:"begin", label: asTxt(a, 0) }, { naam:"midden", label: asTxt(a, a.slag/2) }, { naam:"eind", label: asTxt(a, a.slag) }, { naam:"stop", label:"■ STOP" }, { naam:"echt", label: echt ? "ECHT ✓" : "ECHT" }];
   rij(176, r1, 72); rij(262, r2, 72);
-  [...r1, ...r2].forEach(k => pKnop(g, k, k.naam === "echt" && echt, k.naam === "stop" ? PK.warn : (k.naam === "echt" ? PK.warn : PK.accent)));
+  [...r1, ...r2].forEach(k => pKnop(g, k, k.naam === "echt" && echt, k.naam === "stop" ? PK.warn : (k.naam === "echt" ? PK.warn : (k.naam === "ctl" ? PK.ur : PK.accent))));
   paneelUpload(p);
   return p;
 }
@@ -2268,24 +2493,26 @@ function bouwPaneelLijst(hoofdPos){
        naar je toe als je ver weg bent; dichtbij staat het stil, zodat je het gewoon kunt aantikken zonder dat het wegschuift. */
     if(sl.pHoek === undefined){ sl.pHoek = Math.atan2(hoofdPos[0] - basis[0], hoofdPos[2] - basis[2]); }
     const c = [Math.sin(sl.pHoek), 0, Math.cos(sl.pHoek)], rechts = [c[2], 0, -c[0]];
-    const mid = [basis[0] + rechts[0]*0.42, basis[1] + 0.55, basis[2] + rechts[2]*0.42];
+    let mid = [basis[0] + rechts[0]*0.42, basis[1] + 0.55, basis[2] + rechts[2]*0.42];
+    if(sl.pVast) mid = sl.pVast.slice();      // door jou verplaatst: blijft daar, met een lijn terug naar de robot
     const dx = hoofdPos[0] - mid[0], dz = hoofdPos[2] - mid[2], doel = Math.atan2(dx, dz);
     if(sl.pYaw === undefined) sl.pYaw = doel;
     else if(Math.hypot(dx, dz) > 1.6){ const v = ((doel - sl.pYaw + 3*Math.PI) % (2*Math.PI)) - Math.PI; sl.pYaw += v*0.04; }
-    lijst.push({ id: "rp_" + sl.id, slot: sl, p: robotPaneelBij(sl), model: matVermenigvuldig(matTranslatie(...mid), matRotatieY(sl.pYaw)), fb: RP_FB, fh: RP_FH });
+    lijst.push({ id: "rp_" + sl.id, anker: [basis[0], basis[1] + 0.12, basis[2]], slot: sl, p: robotPaneelBij(sl), model: matVermenigvuldig(matTranslatie(...mid), matRotatieY(sl.pYaw)), fb: RP_FB, fh: RP_FH });
   }
   for(const it of omgItems){
     if(!it.as || !werkruimteZichtbaar) continue;
     const E = omgevingM(), mid0 = matVecPunt(E, [it.m[12], it.m[13] + (it.h || 80)/1000, it.m[14]]);
     if(it.pHoek === undefined) it.pHoek = Math.atan2(hoofdPos[0] - mid0[0], hoofdPos[2] - mid0[2]);
     const c = [Math.sin(it.pHoek), 0, Math.cos(it.pHoek)];
-    const mid = [mid0[0] + c[0]*0.45, mid0[1] + 0.5, mid0[2] + c[2]*0.45];
+    let mid = [mid0[0] + c[0]*0.45, mid0[1] + 0.5, mid0[2] + c[2]*0.45];
+    if(it.pVast) mid = it.pVast.slice();
     const dx = hoofdPos[0] - mid[0], dz = hoofdPos[2] - mid[2], doel = Math.atan2(dx, dz);
     if(it.pYaw === undefined) it.pYaw = doel;
     else if(Math.hypot(dx, dz) > 1.6){ const v = ((doel - it.pYaw + 3*Math.PI) % (2*Math.PI)) - Math.PI; it.pYaw += v*0.04; }
-    lijst.push({ id: spId(it), slede: it, p: sledePaneelBij(it), model: matVermenigvuldig(matTranslatie(...mid), matRotatieY(it.pYaw)), fb: SP_FB, fh: SP_FH });
+    lijst.push({ id: spId(it), anker: mid0, slede: it, p: sledePaneelBij(it), model: matVermenigvuldig(matTranslatie(...mid), matRotatieY(it.pYaw)), fb: SP_FB, fh: SP_FH });
   }
-  if(snel.aan && snel.rot && robotSlots.length){
+  if(snel.aan && snel.rot && (robotSlots.length > 1 || omgItems.some(x => x.soort === "blok"))){
     const p = snelPaneelBij();
     lijst.push({ id: "snel", snel: true, p, model: matVermenigvuldig(matTranslatie(...snel.pos), snel.rot), fb: SN_B*SN_PX, fh: p.pxH*SN_PX });
   }
@@ -2313,11 +2540,13 @@ function stuurProgrammaNaarRobot(sl){
   if(koppelNr(sl.id) === null){ meldNu("✗ " + sl.naam + " is niet gekoppeld aan een echte robotarm. Koppel hem met ◀ ▶ ✓ op het venster bij de robot (of laat de server dat doen)."); return false; }
   if(!w){ meldNu("✗ " + sl.naam + " is gekoppeld, maar de echte robot is nu niet bereikbaar (staat de bridge van die robot aan?)."); return false; }
   if(!st.length){ meldNu("✗ Nog geen waypoints om te sturen. Leg eerst punten vast (+ VASTLEGGEN)."); return false; }
+  if(lokaalVoor(sl)){ meldNu("✗ De cobot staat op local control. Zet hem op remote control (pendant, rechtsboven) om te sturen."); return false; }
   if(sl.fd){ meldNu("✗ Zet eerst freedrive uit."); return false; }
   if(nu < (sl.sturenTot || 0)){
     sl.sturenTot = 0;
     w.send(JSON.stringify({ type:"programma", stappen: bouwBridgeStappenVan(st) }));
-    meldNu("✓ Programma met " + st.length + " punt" + (st.length === 1 ? "" : "en") + " naar " + sl.naam + " gestuurd. De robot gaat nu bewegen.");
+    volgtRobot = true; if(sl === actiefSlot()) afspelenActief = false; else sl.afspelen = false;      // de twin volgt nu de echte arm (ook als VOLGT op LOS stond)
+    meldNu("✓ Programma met " + st.length + " punt" + (st.length === 1 ? "" : "en") + " naar " + sl.naam + " gestuurd. De robot gaat nu bewegen en de twin volgt hem.");
     return true;
   }
   sl.sturenTot = nu + 4000;
@@ -2328,6 +2557,7 @@ function stuurProgrammaNaarRobot(sl){
 function zetFreedrive(sl){
   const w = wsVoorSlot(sl.id), nu = performance.now();
   if(!w){ meldNu(koppelNr(sl.id) === null ? "✗ " + sl.naam + " is niet gekoppeld aan een echte robotarm." : "✗ De echte robot van " + sl.naam + " is nu niet bereikbaar."); return; }
+  if(!sl.fd && lokaalVoor(sl)){ meldNu("✗ De cobot staat op local control: freedrive vanuit de twin kan niet."); return; }
   if(sl.fd){ w.send(JSON.stringify({ type:"freedrive", aan:false })); sl.fd = false; sl.fdTot = 0; meldNu("Freedrive uit: de robot houdt zijn positie."); return; }
   if(nu < (sl.fdTot || 0)){
     sl.fdTot = 0; w.send(JSON.stringify({ type:"freedrive", aan:true }));      // sl.fd wordt pas aan gezet als de bridge het bevestigt (freedriveStatus)
@@ -2352,6 +2582,7 @@ function verwerkPaneelKnop(knop){
     else if(k === "eind") asZetDoel(it, a.slag);
     else if(k === "stop") asZetDoel(it, a.pos);
     else if(k === "echt") asEchtZet(it);
+    else if(k === "ctl") asKiesNr(it);
     return;
   }
   if(d[1].startsWith("rp_")){
@@ -2375,6 +2606,8 @@ function verwerkPaneelKnop(knop){
     if(knopNaam === "speel" && sl) zetAfspelen(sl, !speeltAf(sl));
     else if(knopNaam === "kies" && sl) kiesRobot(robotSlots.indexOf(sl));
     else if(knopNaam === "allesstop") robotSlots.forEach(x => zetAfspelen(x, false));
+    else if(knopNaam === "blokvast") meldNu(blokVast(), 5000);
+    else if(knopNaam === "blokterug") meldNu(blokTerug(), 5000);
     else if(knopNaam === "sluit") snel.aan = false;
   }
 }
@@ -3067,11 +3300,7 @@ startBtn.addEventListener("click", async () => {
     session.addEventListener("selectend", e => {
       const info = geknepenBronnen.get(e.inputSource);
       geknepenBronnen.delete(e.inputSource);
-      /* twee keer kort knijpen in de lucht (niet op een robot, paneel of onderdeel): je eigen snelle venster verschijnt voor je */
-      if(info && info.modus === null && !info.opHud){
-        const nu = performance.now();
-        if(nu - laatsteLegePinch < 700){ snelSpawnGevraagd = true; laatsteLegePinch = 0; } else laatsteLegePinch = nu;
-      }
+      /* twee keer knijpen in de lucht opent geen venster meer: een gemiste tik op een knop zette het steeds voor je neus. Je programma's: MIJN PROGR. op je HUD (de HUD zelf: klappen). */
       if(info && info.modus === "kalibreer" && info.pos && kalibratieStap !== null){ kalibreerPunt(info.pos); return; }
       const knop = info && info.laatsteKnop;
       if(!knop || knop === "__paneel__" || knop === "__leeg__") return;
@@ -3082,10 +3311,11 @@ startBtn.addEventListener("click", async () => {
       } else if(knop === "grijper"){
         grijperOpenTest = !grijperOpenTest;
         const wG = wsVoorSlot(actiefSlot().id);
-        if(wG) wG.send(JSON.stringify({ type:"grijperCommando", open: grijperOpenTest }));
+        if(wG && volgNu(actiefSlot()) && koppelNr(actiefSlot().id) !== null && !lokaleBesturing()) wG.send(JSON.stringify({ type:"grijperCommando", open: grijperOpenTest }));
+        else if(wG && koppelNr(actiefSlot().id) !== null) meldNu(!volgNu(actiefSlot()) ? "Losgekoppeld: alleen de twin-grijper beweegt, de echte grijper blijft staan." : "De cobot staat op local control: de echte grijper kan niet bediend worden.", 3500);
       } else if(knop === "afspelen"){
         if(afspelenActief){ afspelenActief = false; }
-        else if(programmaStappen.length >= 2){ afspelenActief = true; afspelenIndex = 0; afspelenStartTijd = performance.now(); }
+        else if(programmaStappen.length >= 2){ if(blokkenLijst().some(x => x.start)) blokTerug(); afspelenActief = true; afspelenIndex = 0; afspelenStartTijd = performance.now(); }
       } else if(knop === "robot"){
         stuurProgrammaNaarRobot(actiefSlot());
       } else if(knop === "wissen"){
@@ -3307,26 +3537,32 @@ startBtn.addEventListener("click", async () => {
           stuurBridge({ type:"deel", soort:"positie", data:{ h:r3(hl), v:r3(vooruit), n:handen, s: mijnSmiley } });
         }
         if(t - laatsteProgrammaTijd > 400){ laatsteProgrammaTijd = t; deelProgrammasAlsGewijzigd(); }
+        blokkenTick();
         if(omgVuil && t - omgLaatsteSturen > 250 && magBeheren() && wsOpen() && mijnId !== null){ omgLaatsteSturen = t; omgVuil = false; stuurOmgeving(); }
-        /* twee handen klappen: je eigen venster verschijnt voor je (palmen/middenhandsbeentjes < 12 cm na eerst > 30 cm uit elkaar) */
-        { const hp2 = [];
+        /* twee handen klappen: je eigen venster verschijnt voor je. Telt alleen als het echt een klap is:
+           eerst > 30 cm uit elkaar, binnen 0,7 s < 12 cm, de handpalmen naar elkaar toe en geen van beide handen knijpt.
+           Zo zet een knijp met twee handen, handen bij elkaar brengen of een haperende handherkenning het venster niet meer voor je neus. */
+        { const hp2 = [], hn = []; let knijpt = false;
           for(const bron of session.inputSources){
             if(!bron.hand) continue;
+            if(geknepenBronnen.has(bron)) knijpt = true;
             const j = bron.hand.get("middle-finger-metacarpal") || bron.hand.get("wrist"), jp = j && frame.getJointPose(j, refSpace);
-            if(jp) hp2.push(jp.transform.position);
+            if(jp){ hp2.push(jp.transform.position); hn.push(vecDraai(jp.transform.orientation, [0, 1, 0])); }   // Y-as van het gewricht = loodrecht op de handpalm
           }
           if(hp2.length === 2){
-            const d = Math.hypot(hp2[0].x - hp2[1].x, hp2[0].y - hp2[1].y, hp2[0].z - hp2[1].z);
+            const dv = [hp2[1].x - hp2[0].x, hp2[1].y - hp2[0].y, hp2[1].z - hp2[0].z], d = Math.hypot(dv[0], dv[1], dv[2]);
+            const r = d > 1e-4 ? dv.map(x => x/d) : [0, 0, 0], dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+            const palmen = !knijpt && Math.abs(dot(hn[0], hn[1])) > 0.5 && Math.abs(dot(hn[0], r)) > 0.6 && Math.abs(dot(hn[1], r)) > 0.6;
             if(d > 0.30) klap.open = t;
-            if(d < 0.12 && t - klap.open < 900 && t - klap.laatste > 1500){ klap.laatste = t; klap.open = -1e9; hudHerplaats = true; }
-            klap.d = d; klap.t = t;
+            if(palmen && d < 0.12 && t - klap.open < 700 && t - klap.laatste > 1500){ klap.laatste = t; klap.open = -1e9; hudHerplaats = true; }
+            klap.d = d; klap.t = t; klap.palmen = palmen;
           } else {
-            /* de bril verliest de handen vaak precies als ze op elkaar slaan: dat telt ook als klap */
-            if(klap.d !== null && klap.d < 0.22 && t - klap.t < 250 && t - klap.open < 900 && t - klap.laatste > 1500){ klap.laatste = t; klap.open = -1e9; hudHerplaats = true; }
-            klap.d = null;
+            /* de bril verliest de handen vaak precies als ze op elkaar slaan: telt alleen als ze vlak daarvoor al met de palmen naar elkaar dichtbij waren */
+            if(klap.d !== null && klap.palmen && klap.d < 0.18 && t - klap.t < 150 && t - klap.open < 700 && t - klap.laatste > 1500){ klap.laatste = t; klap.open = -1e9; hudHerplaats = true; }
+            klap.d = null; klap.palmen = false;
           }
         }
-        if(hudHerplaats){ hudHerplaats = false; hudVastePositie = null; hudWeergave = "programma"; meldNu("Je persoonlijke HUD staat voor je. Tik op MIJN PROGR. voor je programma's.", 4000); }
+        if(hudHerplaats){ hudHerplaats = false; hudVastePositie = null; if(kalibratieStap === null) hudWeergave = "programma"; meldNu(kalibratieStap !== null ? "Je venster staat weer voor je. De kalibratie gaat gewoon door." : "Je persoonlijke HUD staat voor je. Tik op MIJN PROGR. voor je programma's.", 4000); }
         if(snelSpawnGevraagd){ snelSpawnGevraagd = false; spawnSnel(hoofdMatrix); }
         const paneelLijst = bouwPaneelLijst(hoofdPos);
         if(hudVastePositie === null){
@@ -3335,10 +3571,11 @@ startBtn.addEventListener("click", async () => {
           hudVasteRotatie = matAlleenRotatie(beginMatrix);
         }
         const hudModelMatrix = matVermenigvuldig(matTranslatie(...hudVastePositie), hudVasteRotatie);
-        const bezigMetSturen = actieveKnijpen.some(k => k.info.modus === "tcp" || k.info.modus === "arm");
+        const progBezigNu = robotProgrammaBezig(actiefSlot());       // een programma op de echte robot: de twin volgt, ook als er een hand "blijft hangen"
+        const bezigMetSturen = !progBezigNu && actieveKnijpen.some(k => k.info.modus === "tcp" || k.info.modus === "arm");
 
         tickSleden(t);
-        if(afspelenActief && programmaStappen.length >= 2){
+        if(afspelenActief && programmaStappen.length >= 2 && !robotProgrammaBezig(actiefSlot())){
           const verstreken = t - afspelenStartTijd;
           const fractie = Math.min(1, verstreken / afspeelDuurMs());
           const van = programmaStappen[afspelenIndex], naar = programmaStappen[afspelenIndex+1];
@@ -3353,14 +3590,18 @@ startBtn.addEventListener("click", async () => {
               grijperOpenTest = programmaStappen[programmaStappen.length-1].open;
             }
           }
-        } else if(!bezigMetSturen && armAnderVoor(actiefSlot().id)){
+        } else if(!bezigMetSturen && !progBezigNu && armAnderVoor(actiefSlot().id)){
           /* iemand anders beweegt de arm: volg hem zacht, zodat het niet hakkelt (10 updates per seconde) */
           const a = armAnderVoor(actiefSlot().id);
           qHuidig = qHuidig.map((v, i) => v + (a.q[i] - v) * 0.4);
           grijperOpenTest = a.open;
-        } else if(!bezigMetSturen && volgtRobot && koppelNr(actiefSlot().id) !== null && fysVan(koppelNr(actiefSlot().id)).nieuw){
+        } else if(!bezigMetSturen && volgNu(actiefSlot()) && koppelNr(actiefSlot().id) !== null && fysVan(koppelNr(actiefSlot().id)).nieuw){
           const f = fysVan(koppelNr(actiefSlot().id));
           qHuidig = f.q.slice(); f.nieuw = false; nieuweBridgePose = false;
+          volgDiag = (robotProgrammaBezig(actiefSlot()) && performance.now() - (f.tijdVerandert || 0) > 3000) ? "⚠ robotstand verandert niet, terwijl het programma loopt" : "volgt robot";
+        } else {
+          const kn = koppelNr(actiefSlot().id);
+          volgDiag = kn === null ? "geen koppeling met een echte robot" : !volgNu(actiefSlot()) ? "LOS" : bezigMetSturen ? "hand sleept" : armAnderVoor(actiefSlot().id) ? "arm van iemand anders" : afspelenActief ? "lokaal afspelen" : (fysVan(kn).stil ? "⚠ bridge ontvangt niets meer van de robot (verbinding wordt hersteld)" : performance.now() - (fysVan(kn).tijdLaatst || 0) > 2000 ? "geen robotstand ontvangen" : (robotProgrammaBezig(actiefSlot()) && performance.now() - (fysVan(kn).tijdVerandert || 0) > 3000) ? "⚠ robotstand verandert niet, terwijl het programma loopt" : "volgt robot");
         }
         tickSlots(t);
 
@@ -3397,7 +3638,8 @@ startBtn.addEventListener("click", async () => {
           { let raak = null;
             for(const e of paneelLijst){ const r = paneelRaak(e, knijp.positie); if(r){ raak = { e, r }; break; } }
             if(raak){
-              if(raak.r.knop === "sleep") knijp.info.modus = "snel-sleep";
+              if(raak.r.knop === "sleep" && raak.e.snel) knijp.info.modus = "snel-sleep";
+              else if(raak.r.knop === "sleep"){ knijp.info.modus = "paneel-sleep"; knijp.info.paneelId = raak.e.id; knijp.info.opHud = true; const m = raak.e.model; knijp.info.off = [m[12] - knijp.positie[0], m[13] - knijp.positie[1], m[14] - knijp.positie[2]]; }
               else { knijp.info.modus = "paneel"; knijp.info.paneelId = raak.e.id; knijp.info.opHud = true; }
               continue;
             }
@@ -3429,8 +3671,8 @@ startBtn.addEventListener("click", async () => {
         }
 
         for(const k of actieveKnijpen) if(k.info.modus === "kalibreer") k.info.pos = k.positie;   // laatste handpositie, gebruikt bij loslaten
-        const tcpGrab = actieveKnijpen.find(k => k.info.modus === "tcp");
-        const armGrab = actieveKnijpen.find(k => k.info.modus === "arm");
+        const tcpGrab = progBezigNu ? undefined : actieveKnijpen.find(k => k.info.modus === "tcp");
+        const armGrab = progBezigNu ? undefined : actieveKnijpen.find(k => k.info.modus === "arm");
         const ankerGrab = actieveKnijpen.find(k => k.info.modus === "anker");
         const rotatieGrab = actieveKnijpen.find(k => k.info.modus === "anker-rotatie");
         const hudGrab = actieveKnijpen.find(k => k.info.modus === "hud");
@@ -3438,6 +3680,9 @@ startBtn.addEventListener("click", async () => {
           if(k.info.modus === "paneel"){
             const e = paneelLijst.find(x => x.id === k.info.paneelId), r = e ? paneelRaak(e, k.positie) : null;
             if(r && r.knop){ const dl = r.knop.split(":"); k.info.laatsteKnop = "p:" + e.id + ":" + dl[0] + (dl[1] ? ":" + dl[1] : ""); }
+          } else if(k.info.modus === "paneel-sleep"){
+            const e = paneelLijst.find(x => x.id === k.info.paneelId), o = k.info.off;
+            if(e && o){ const nieuw = [k.positie[0] + o[0], k.positie[1] + o[1], k.positie[2] + o[2]]; (e.slot || e.slede).pVast = nieuw; }
           } else if(k.info.modus === "snel-sleep"){
             snel.pos = k.positie; snel.rot = matAlleenRotatie(hoofdMatrix);
           } else if(k.info.modus === "item"){
@@ -3582,7 +3827,8 @@ startBtn.addEventListener("click", async () => {
           vgAct.status === "klaar" && performance.now() - vgAct.tijd < 6000 ? "Robot: programma klaar" : null,
           vgAct.status === "fout" && performance.now() - vgAct.tijd < 10000 ? "⚠ Robot gestopt" + (vgAct.wp !== null ? " bij punt " + (vgAct.wp + 1) : "") : null,
           "Modus: " + (grijpModus || "vrij") + (grijpModus === "hud" ? " (" + (hudKnopVorigeStatus||"") + ")" : ""),
-          volgtRobot ? null : "🟠 Losgekoppeld — volgt de robot niet (VOLGT-knop om weer te syncen)",
+          lokaleBesturing() ? "🔴 Cobot staat op LOCAL control — de twin kan hem niet bedienen (zet op remote)" : null,
+          volgtRobot ? (volgDiag ? "Twin: " + volgDiag + (koppelNr(actiefSlot().id) !== null ? " · laatste robotstand " + (fysVan(koppelNr(actiefSlot().id)).tijdLaatst ? ((performance.now() - fysVan(koppelNr(actiefSlot().id)).tijdLaatst)/1000).toFixed(1) + " s geleden" : "nog niet ontvangen") : "") : null) : "🟠 Losgekoppeld — volgt de robot niet (VOLGT-knop om weer te syncen)",
           onbereikbaar ? "⚠ buiten bereik — punt niet volledig haalbaar" : null,
           "Waypoints: " + programmaStappen.length + (waypointSelectie !== null && waypointSelectie < programmaStappen.length ? "  (bekijkt " + (waypointSelectie+1) + ")" : ""),
           afspelenActief ? "Afspelen: stap " + (afspelenIndex+1) + "/" + programmaStappen.length + " · " + AFSPEEL_TEMPO_LABELS[afspeelTempoIdx].toLowerCase() : "Afspelen: gestopt",
@@ -3629,6 +3875,7 @@ startBtn.addEventListener("click", async () => {
           tekenGrijper(viewMatrix, projMatrix, matrices[7], grijperOpenTest);
           tekenGewricht(viewMatrix, projMatrix, gewrichten[8], tcpKleur, 0.012);
           tekenHudQuad(viewMatrix, projMatrix, hudModelMatrix);
+          for(const e of paneelLijst) if(e.anker) tekenSegment(viewMatrix, projMatrix, e.anker, [e.model[12], e.model[13] - e.fh/2, e.model[14]], 0.0015, [0.75, 0.8, 0.9]);
           tekenPaneelLijst(viewMatrix, projMatrix, paneelLijst);
           tekenAnderen(viewMatrix, projMatrix, omgM);
           for(const marker of invoerMarkers){
@@ -3737,6 +3984,13 @@ document.querySelectorAll("#serverScherm [data-nieuw]").forEach(b => b.onclick =
     q: soort === "robot" ? [0,-90,0,-90,0,0] : undefined, m:[1,0,0,0, 0,1,0,0, 0,0,1,0, r4(0.5 + 0.15*(itemTeller % 4)), r4(-sokkelNuM + (std.montage || 0)/1000), r4(0.6), 1] };
   omgItems.push(it); omgSelectie = it.id; bouwSlots(); markeer(); sigItems = ""; 
 });
+$("s_tcpZet").onclick = () => {
+  const v = ["x","y","z"].map(a => parseFloat($("s_tcp" + a).value));
+  if(v.some(x => !isFinite(x))) return;
+  if(wsOpen()) ws.send(JSON.stringify({ type:"tcpOffset", mm: v })); else { tcpOffMm = v; tcpVeldenBijwerken(); }
+};
+$("s_tcpWis").onclick = () => { if(wsOpen()) ws.send(JSON.stringify({ type:"tcpOffset", mm: null })); else { tcpOffMm = null; tcpVeldenBijwerken(); } };
+tcpVeldenBijwerken();
 $("s_sokkel").onchange = () => { sokkelNuM = Math.max(0, Math.min(3, (+$("s_sokkel").value || 0)/100)); sokkelVeldEl.value = Math.round(sokkelNuM*100); omgVuil = true; };
 let sigItems = "";
 /* QR-marker beheren */

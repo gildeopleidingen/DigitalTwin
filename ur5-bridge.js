@@ -210,6 +210,7 @@ function startRobotBridge(startIP, robotNr, wsPoort) {
   let laatsteQ = null;
   let laatsteQd = null;          // werkelijke gewrichtssnelheden (rad/s)
   let laatstePakketTijd = 0;
+  let rtStil = false;
 
   function verbindRealtime() {
     rtSocket = net.createConnection(RT_POORT, robotIp, () => {
@@ -284,7 +285,21 @@ function startRobotBridge(startIP, robotNr, wsPoort) {
 
   /* Joints met vaste frequentie naar de twin sturen */
   setInterval(() => {
-    if (laatsteQ) broadcast({ type: "joints", q: laatsteQ });
+    if (!laatsteQ) return;
+    const leeftijd = Date.now() - laatstePakketTijd;
+    if (leeftijd > 1500) {
+      /* de robot stuurt niets meer, maar de verbinding is niet gesloten: oude stand NIET blijven doorsturen
+         (de twin zou dan "live" lijken terwijl hij stilstaat), maar melden en de verbinding opnieuw opzetten */
+      if (!rtStil) {
+        rtStil = true;
+        log("robot", `geen realtime-data meer sinds ${(leeftijd/1000).toFixed(1)} s — verbinding opnieuw opzetten`);
+        broadcast({ type: "status", robot: "stil" });
+        try { rtSocket && rtSocket.destroy(); } catch (e) {}
+      }
+      return;
+    }
+    if (rtStil) { rtStil = false; broadcast({ type: "status", robot: "verbonden" }); }
+    broadcast({ type: "joints", q: laatsteQ, leeftijd });
   }, 1000 / ZEND_HZ);
 
   /* ------------------ Sturen: poort 30002 ------------------ */
@@ -483,6 +498,24 @@ function startRobotBridge(startIP, robotNr, wsPoort) {
       if (!stil) log("dashboard", `> ${cmd}`);
     });
   }
+
+
+  /* Local control herkennen: staat de cobot op "local" (pendant) dan weigert hij scripts van buiten. De twin
+     meldt dat in beeld en probeert dan niet te sturen. Elke 2 s gevraagd via het dashboard ("is in remote control"). */
+  let lokaleBesturing = false;
+  let lokaalBekend = false;
+  setInterval(async () => {
+    if (!dashSocket || dashSocket.destroyed) return;
+    try {
+      const r = String(await dashboardVraag("is in remote control", 3000, true)).trim().toLowerCase();
+      if (r === "true" || r === "false") {
+        const lokaal = r === "false";
+        if (lokaal !== lokaleBesturing || !lokaalBekend) log("robot", lokaal ? "robot staat op LOCAL control — sturen vanuit de twin kan niet" : "robot staat op REMOTE control");
+        lokaleBesturing = lokaal; lokaalBekend = true;
+        broadcast({ type: "besturing", lokaal });
+      }
+    } catch (e) { /* dashboard (nog) niet bereikbaar */ }
+  }, 2000);
 
 
   /* Pendantprogramma automatisch laden en starten (dashboard, remote control aan).
@@ -698,7 +731,7 @@ function startRobotBridge(startIP, robotNr, wsPoort) {
     stopSlideRegisters();
     base = Math.max(24, Math.min(43, Math.round(+base || 24)));
     poort = Math.round(+poort || 30405);
-    const L = slReg = { dood: false, buf: Buffer.alloc(0), sock: null, base, modus, auto: modus !== "register", poort, waarden: [0, 0, 300, 0.5, 0.5], inId: 0, laatste: null, ack: null, hb: null, hbTijd: Date.now(), t0: Date.now(), nulGemeld: false, timer: null, herstarts: 0, opgegeven: false, scriptGestuurd: false, niveau: 0, stap: "", pakketten: 0 };
+    const L = slReg = { dood: false, buf: Buffer.alloc(0), sock: null, base, modus, auto: modus !== "register", poort, waarden: [0, 0, 300, 0.5, 0.5], inId: 0, laatste: null, ack: null, hb: null, hbTijd: Date.now(), t0: Date.now(), nulGemeld: false, timer: null, herstarts: 0, opgegeven: false, scriptGestuurd: false, niveau: modus !== "register" ? 1 : 0, stap: "", pakketten: 0, n: 0, pauzeTot: 0, wacht: null };
     /* niveau 0: 3 uitvoer- en 5 invoerregisters; 1: alleen 3 uitvoerregisters (lezen); 2: alleen register B (lezen).
        Resetten of sluiten van de controller vóór de eerste gegevens geeft een stap terug, zodat lezen in elk geval werkt. */
     const verbind = () => {
@@ -738,17 +771,18 @@ function startRobotBridge(startIP, robotNr, wsPoort) {
             L.stap = "start";
             sock.write(rtdeBericht(83));
           } else if (type === 83) {
-            log("slede", `registers ${base}/${base + 1} worden gelezen, ${base}–${base + 4} gebruikt voor opdrachten`);
-            L.stap = "data"; if (L.niveau) log("slede", `alleen lezen (terugvalniveau ${L.niveau}): sturen via registers kan zo niet`);
+            log("slede", L.auto ? `register ${base} (stand) en ${base + 2} (hartslag) worden gelezen` : `registers ${base}/${base + 1} worden gelezen, ${base}–${base + 4} gebruikt voor opdrachten`);
+            L.stap = "data"; if (L.niveau && !L.auto) log("slede", `alleen lezen (terugvalniveau ${L.niveau}): sturen via registers kan zo niet`);
             L.pakketten = 0; setTimeout(() => { if (!L.dood && !L.pakketten) log("slede", "RTDE is gestart maar stuurt geen gegevens — controleer of de RTDE-registers vrij zijn (poort 30004)"); }, 3000);
             stuurWaarden();
-            if (L.auto && !L.scriptGestuurd) { L.scriptGestuurd = true; stuurSlideScript(); }
+            if (L.auto && !L.scriptGestuurd) { L.scriptGestuurd = true; L.hbTijd = Date.now(); log("slede", "stand lezen gestart: elke 0,5 s een kort programma (zonder lus) naar de controller"); }
           } else if (type === 85) {
             if (!L.pakketten++) log("slede", `eerste RTDE-gegevens ontvangen (${payload.length} bytes)`);
             if (payload.length >= 9) {
               const mm = payload.readDoubleBE(1), ack = payload.length >= 17 ? payload.readDoubleBE(9) : L.ack, hb = payload.length >= 25 ? payload.readDoubleBE(17) : L.hb;
               if (hb !== L.hb) { L.hb = hb; L.hbTijd = Date.now(); L.herstarts = 0; L.opgegeven = false; }
               if (isFinite(mm)) broadcast({ type: "asPositie", mm, register: base });
+              if (L.auto && L.wacht && isFinite(mm) && Date.now() - L.wacht.t > 1000 && Math.abs(mm - L.wacht.doel) <= 2) { broadcast({ type: "asKlaar", id: L.wacht.id }); log("slede", `opdracht ${L.wacht.id}: aangekomen op ${mm.toFixed(1)} mm`); L.wacht = null; L.resetNodig = false; }
               if (mm !== L.laatste) { if (L.laatste === null || Math.abs(mm - L.laatste) >= 1) log("slede", `register ${base} = ${mm.toFixed(1)} mm`); L.laatste = mm; }
               if (L.ack !== ack && ack !== null && ack !== undefined) { L.ack = ack; broadcast({ type: "asKlaar", id: ack }); }
               if (mm === 0 && !L.nulGemeld && Date.now() - L.t0 > 8000) { L.nulGemeld = true; log("slede", `register ${base} blijft 0 — draait het slede-programma op de pendant (Play)?`); }
@@ -769,100 +803,61 @@ function startRobotBridge(startIP, robotNr, wsPoort) {
       L.waarden.forEach((w, i) => b.writeDoubleBE(+w || 0, 1 + 8 * i));
       L.sock.write(rtdeBericht(85, b));
     };
-    /* Eén secundair programma doet alles: stand schrijven (B), opdrachten uit de registers uitvoeren, bevestigen (B+1) en een hartslag (B+2).
-       De controller draait maar één secundair programma tegelijk; daarom mag dit het enige zijn dat de bridge naar poort 30002 stuurt.
-       move_to_remote_position wacht niet: de lus blijft dus de stand schrijven terwijl de slede rijdt. */
-    const leesScript = () => [
-      "sec slidekit_lezen():",
-      `  textmsg("slede-lezer: start")`,
-      `  skf = rpc_factory("xmlrpc", "http://127.0.0.1:${L.poort}/RPC2")`,
-      `  textmsg("slede-lezer: rpc_factory ok")`,
-      "  hartslag = 0.0",
-      "  while True:",
-      `    write_output_float_register(${base}, skf.get_position() * 1.0)`,
-      `    if hartslag < 1.0:`,
-      `      textmsg("slede-lezer: eerste stand gelezen")`,
-      `    end`,
-      "    hartslag = hartslag + 1.0",
-      `    write_output_float_register(${base + 2}, hartslag)`,
-      "    sleep(0.2)",
-      "  end",
-      "end",
-      ""].join("\n");
-    const slideScript = () => L.modus === "lezen" ? leesScript() : volScript();
-    const volScript = () => [
-      "sec slidekit_bridge():",
-      `  skf = rpc_factory("xmlrpc", "http://127.0.0.1:${L.poort}/RPC2")`,
-      `  gezien = read_input_float_register(${base + 1})`,
-      "  hartslag = 0.0",
-      "  wacht_op = 0.0",
-      "  doel = 0.0",
-      "  teller = 0",
-      "  while True:",
-      `    pos = skf.get_position() * 1.0`,
-      `    write_output_float_register(${base}, pos)`,
-      "    hartslag = hartslag + 1.0",
-      `    write_output_float_register(${base + 2}, hartslag)`,
-      `    opdr = read_input_float_register(${base + 1})`,
-      "    if opdr != gezien and opdr > 0:",
-      "      gezien = opdr",
-      "      skf.move_stop()",
-      "      skf.error_Reset()",
-      "      sleep(1.5)",
-      `      skf.setup_vel(read_input_float_register(${base + 2}))`,
-      `      skf.setup_acc(read_input_float_register(${base + 3}))`,
-      `      skf.setup_dec(read_input_float_register(${base + 4}))`,
-      `      doel = read_input_float_register(${base})`,
-      "      skf.move_to_remote_position(doel)",
-      "      wacht_op = opdr",
-      "      teller = 0",
-      "    end",
-      "    if wacht_op > 0:",
-      "      teller = teller + 1",
-      "      verschil = pos - doel",
-      "      if verschil < 0:",
-      "        verschil = -verschil",
-      "      end",
-      "      if teller > 5 and skf.is_moving() == False and (verschil <= 2.0 or teller > 40):",
-      `        write_output_float_register(${base + 1}, wacht_op)`,
-      "        wacht_op = 0.0",
-      "      end",
-      "    end",
-      "    sleep(0.1)",
-      "  end",
-      "end",
-      ""].join("\n");
-    const stuurSlideScript = () => {
-      L.hbTijd = Date.now();
-      const c = net.createConnection(CMD_POORT, robotIp, () => { c.write(slideScript()); log("slede", "slede-programma naar de controller gestuurd (secundair programma); ik luister 12 s naar meldingen van de controller"); });
-      const gezien = new Set();
-      c.setTimeout(12000, () => c.destroy());
+    /* Lezen en sturen via de XML-RPC-daemon van de slidekit (modus "lezen" en "bridge").
+       Getest op R2 (PolyScope 5.11, 2-12-2026): een secundair programma (sec) met een lus en sleep() of sync() start niet of loopt maar even.
+       Een kort sec-programma zonder lus werkt wel. Daarom stuurt de bridge elke 0,5 s zo'n kort programma dat de stand in register B zet
+       en een teller in B+2 (hartslag). Een opdracht is ook een kort programma: eerst error_Reset, 1,5 s later de beweging.
+       De bridge meldt "klaar" zelf zodra de stand binnen 2 mm van het doel is.                                                        */
+    const rpcRegel = `  skf = rpc_factory("xmlrpc", "http://127.0.0.1:${L.poort}/RPC2")`;
+    const getal = v => (isFinite(+v) ? +v : 0).toFixed(3);
+    const leesScript = n => ["sec slede_lees():", rpcRegel,
+      `  write_output_float_register(${base}, skf.get_position() * 1.0)`,
+      `  write_output_float_register(${base + 2}, ${n}.0)`, "end", ""].join("\n");
+    const resetScript = () => ["sec slede_reset():", rpcRegel, "  skf.error_Reset()", "end", ""].join("\n");
+    const beweegScript = (doel, vel, acc, dec) => ["sec slede_beweeg():", rpcRegel,
+      `  skf.setup_vel(${getal(vel)})`, `  skf.setup_acc(${getal(acc)})`, `  skf.setup_dec(${getal(dec)})`,
+      `  skf.move_to_remote_position(${getal(doel)})`, "end", ""].join("\n");
+    const stuurSlideScript = (script, naam) => {
+      const c = net.createConnection(CMD_POORT, robotIp, () => { c.write(script); c.end(); });
+      c.setTimeout(3000, () => c.destroy());
       let verzonden = false; c.on("connect", () => { verzonden = true; });
-      c.on("error", err => { if (verzonden && err.code === "ECONNRESET") return; log("slede", `slede-programma sturen mislukt: ${err.message}`); broadcast({ type: "error", message: "Slede-programma sturen mislukt: " + err.message }); });
-      c.on("close", () => { if (gezien.size === 0) log("slede", "de controller heeft op poort 30002 geen enkele melding teruggestuurd"); });
-      /* Alles wat de controller als tekst terugstuurt wordt getoond (ook de textmsg-regels van het script zelf) */
-      c.on("data", chunk => {
-        (chunk.toString("latin1").match(/[ -~]{8,}/g) || []).forEach(t => {
-          t = t.trim();
-          if (!t || gezien.has(t)) return;
-          gezien.add(t); log("slede", `controller: ${t}`);
-        });
-      });
+      c.on("error", err => { if (verzonden && err.code === "ECONNRESET") return; if (!L.foutGemeld) { L.foutGemeld = true; log("slede", `${naam} sturen mislukt: ${err.message}`); broadcast({ type: "error", message: "Slede: " + naam + " sturen mislukt: " + err.message }); } });
+      c.on("connect", () => { L.foutGemeld = false; });
     };
     if (L.auto) {
       L.timer = setInterval(() => {
-        if (L.dood || !L.inId) return;
-        if (Date.now() - L.hbTijd > 5000) {
-          if (L.herstarts >= 2) {                          // niet blijven proberen: elke poging kan op de pendant een foutmelding geven
-            if (!L.opgegeven) { L.opgegeven = true; log("slede", "het slede-programma geeft geen hartslag na 3 pogingen — gestopt met sturen. Kijk op de pendant (Log en meldingen) en kies in de twin Via: Alleen simulatie om te stoppen."); broadcast({ type: "error", message: "Het slede-programma op de controller geeft geen levensteken. Kijk op de pendant naar meldingen en het logboek." }); }
-            return;
-          }
-          L.herstarts++;
-          log("slede", `geen hartslag van het slede-programma — opnieuw sturen (poging ${L.herstarts + 1}/3)`); stuurSlideScript();
+        if (L.dood || L.stap !== "data" || L.opgegeven) return;
+        if (freedriveDoor) { L.hbTijd = Date.now(); return; }   // tijdens freedrive niets naar de controller sturen: de arm moet vrij blijven
+        if (Date.now() > L.pauzeTot) stuurSlideScript(leesScript(++L.n % 100000 + 1), "leesprogramma");
+        if (Date.now() - L.hbTijd > 6000) {
+          L.herstarts++; L.hbTijd = Date.now();
+          if (L.herstarts >= 3) {                          // niet eindeloos blijven sturen naar een controller die niet reageert
+            L.opgegeven = true; log("slede", "het leesprogramma van de slede geeft al 18 s geen hartslag — gestopt met sturen. Kijk op de pendant (Log) of de slidekit is geïnitialiseerd, en zet in de twin de slede opnieuw aan.");
+            broadcast({ type: "error", message: "De slede antwoordt niet (geen hartslag). Kijk op de pendant of de slidekit is geïnitialiseerd." });
+          } else log("slede", `geen hartslag van het leesprogramma van de slede (${L.herstarts}/3)`);
         }
-      }, 2000);
+      }, 500);
     }
-    L.stuur = (doel, id, vel, acc, dec) => { L.waarden = [doel, id, vel, acc, dec]; stuurWaarden(); };
+    L.stuur = (doel, id, vel, acc, dec) => {
+      if (!L.auto) { L.waarden = [doel, id, vel, acc, dec]; stuurWaarden(); return; }
+      if (L.modus !== "bridge") { log("slede", `opdracht ${id} genegeerd: de slede staat op alleen lezen`); return; }
+      if (!isFinite(+doel)) return;
+      /* een reset (met 1,5 s wachten) alleen bij de eerste opdracht of als de vorige niet aankwam; snel achter elkaar tikken: alleen het laatste doel telt */
+      const beweeg = () => {
+        L.beweegTimer = null;
+        if (L.dood || slReg !== L) return;
+        L.pauzeTot = Date.now() + 600;
+        stuurSlideScript(beweegScript(doel, vel || 300, acc || 0.5, dec || 0.5), "beweging");
+        L.wacht = { id, doel: +doel, t: Date.now(), max: Date.now() + Math.abs(+doel - (L.laatste || 0))/Math.max(1, +vel || 300)*1000 + 6000 };
+      };
+      if (L.wacht && Date.now() > L.wacht.max) { log("slede", `opdracht ${L.wacht.id} kwam niet aan — de volgende opdracht begint met een reset`); L.resetNodig = true; }
+      if (L.beweegTimer) { clearTimeout(L.beweegTimer); L.beweegTimer = setTimeout(beweeg, L.beweegReset ? Math.max(150, L.beweegKlaar - Date.now()) : 150); return; }
+      if (L.resetNodig !== false) {
+        L.resetNodig = false; L.pauzeTot = Date.now() + 2100;
+        stuurSlideScript(resetScript(), "reset");
+        L.beweegTimer = setTimeout(beweeg, 1500); L.beweegReset = true; L.beweegKlaar = Date.now() + 1500;
+      } else { L.beweegTimer = setTimeout(beweeg, 150); L.beweegReset = false; }
+    };
     verbind();
   }
   let slLees = null;
@@ -1039,9 +1034,11 @@ function startRobotBridge(startIP, robotNr, wsPoort) {
     throw new Error("time-out: robot bleef bezig (mogelijk een popup op de pendant die niet wegging)");
   }
 
+  const tcpScript = mm => `set_tcp(p[${mm.map(v => (v / 1000).toFixed(4)).join(", ")}, 0, 0, 0])`;
   async function speelProgrammaAf(stappen) {
     if (programmaBezig) { broadcast({ type: "error", message: "Er draait al een programma." }); return; }
     programmaBezig = true; programmaAfbreken = false;
+    if (arStaat.tcp) { try { stuurURScript(tcpScript(arStaat.tcp)); await new Promise(r => setTimeout(r, 150)); } catch (e) {} }
     for (let i = 0; i < stappen.length; i++) {
       const stap = stappen[i];
       broadcast({ type: "progvoortgang", i, totaal: stappen.length, status: "bezig", omschrijving: stap.omschrijving });
@@ -1172,14 +1169,16 @@ function startRobotBridge(startIP, robotNr, wsPoort) {
   /* koppelingen: virtuele robot (slot-id, "r0" = de ijk-robot) -> nummer van de fysieke robot. De host (de laptop) legt ze vast;
      clients kunnen ze bekijken en, zolang de host dat toestaat, aanpassen. Ze blijven bewaard in een bestandje naast de bridge. */
   arStaat.koppelingen = {}; arStaat.clientKoppelen = true;
+  arStaat.tcp = null;     // TCP-offset t.o.v. de flens in mm [x, y, z]; null = niet ingesteld (controller houdt zijn eigen TCP)
   arStaat.sessienaam = typeof OPTIES.naam === "string" ? OPTIES.naam.replace(/[^\p{L}\p{N} ._·-]/gu, "").trim().slice(0, 40) : "";
   const KOPPEL_BESTAND = path.join(process.cwd(), `ar-koppelingen-R${robotNr}.json`);
   if (OPTIES.schoon) { try { fs.unlinkSync(KOPPEL_BESTAND); } catch (e) { /* was er niet */ } }
   else try {
     const o = JSON.parse(fs.readFileSync(KOPPEL_BESTAND, "utf8"));
+    if (o && Array.isArray(o.tcp) && o.tcp.length === 3 && o.tcp.every(Number.isFinite)) arStaat.tcp = o.tcp;
     if (o && typeof o.koppelingen === "object") { arStaat.koppelingen = o.koppelingen; arStaat.clientKoppelen = o.clientKoppelen !== false; }
   } catch (e) { /* nog geen bestand */ }
-  function koppelSla() { try { fs.writeFileSync(KOPPEL_BESTAND, JSON.stringify({ koppelingen: arStaat.koppelingen, clientKoppelen: arStaat.clientKoppelen })); } catch (e) { /* niet erg */ } }
+  function koppelSla() { try { fs.writeFileSync(KOPPEL_BESTAND, JSON.stringify({ koppelingen: arStaat.koppelingen, clientKoppelen: arStaat.clientKoppelen, tcp: arStaat.tcp })); } catch (e) { /* niet erg */ } }
   function koppelPakket() {
     const lijst = { r0: robotNr, ...arStaat.koppelingen };     // de ijk-robot hoort standaard bij de robot van deze bridge
     for (const r of Object.keys(lijst)) if (lijst[r] === null) delete lijst[r];
@@ -1228,9 +1227,20 @@ function startRobotBridge(startIP, robotNr, wsPoort) {
       for (const [id, doel] of Object.entries(arStaat.sleden || {})) ws.send(JSON.stringify({ type: "deel", van: 0, soort: "slede", data: { id, doel } }));
       for (const [r, stappen] of Object.entries(arStaat.programmas)) ws.send(JSON.stringify({ type: "deel", van: 0, soort: "programma", data: { r, stappen } }));
       ws.send(JSON.stringify(koppelPakket()));
+      ws.send(JSON.stringify({ type: "tcpOffset", mm: arStaat.tcp }));
       return true;
     }
     const ik = arDeelnemers.get(ws);
+    /* TCP-offset: alleen de host (of iedereen als er geen host is). {mm:[x,y,z]} t.o.v. de flens; null wist hem. */
+    if (msg.type === "tcpOffset" && ik) {
+      if (arStaat.host && arStaat.host !== ws) return true;
+      const mm = Array.isArray(msg.mm) && msg.mm.length === 3 && msg.mm.every(v => Number.isFinite(+v) && Math.abs(+v) <= 600) ? msg.mm.map(v => Math.round(+v * 10) / 10) : null;
+      arStaat.tcp = mm; koppelSla();
+      log("tcp", mm ? `TCP-offset ${mm.join(", ")} mm` : "TCP-offset gewist");
+      broadcast({ type: "tcpOffset", mm });
+      if (mm && !lokaleBesturing && !programmaBezig) stuurURScript(tcpScript(mm));
+      return true;
+    }
     if (msg.type === "deel" && ik && typeof msg.soort === "string" && /^[a-z]{1,20}$/.test(msg.soort)) {
       if (JSON.stringify(msg.data || null).length > 200000) return true;
       if (msg.soort === "omgeving") {              // alleen de host past de omgeving aan
@@ -1379,6 +1389,7 @@ function startRobotBridge(startIP, robotNr, wsPoort) {
         wisselRobot(msg.ip.trim());
       }
       if (msg.type === "programma" && Array.isArray(msg.stappen)) {
+        if (lokaleBesturing) { ws.send(JSON.stringify({ type: "error", message: "De cobot staat op local control: zet hem op remote control (pendant, rechtsboven) om vanuit de twin te sturen." })); return true; }
         const wie = arDeelnemers.get(ws);
         if (wie) { log("programma", `${wie.naam} stuurt het programma naar de robot`); arDeelnemers.forEach((d, c) => { if (c.readyState === WebSocket.OPEN) c.send(JSON.stringify({ type: "melding", tekst: `${wie.naam} stuurde het programma naar de robot` })); }); }
         log("programma", `gestart (${msg.stappen.length} stappen)`);

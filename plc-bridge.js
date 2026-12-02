@@ -184,6 +184,11 @@ const SIGNALEN = [
   ...ONBOARD,
   ...MODULESIGNALEN,
 
+  // Onderhoud loopband: tellers van de snelle tellers (HSC). Standaardadressen van de S7-1200:
+  // HSC1 = ID1000, HSC2 = ID1004. Controleer in TIA (HSC -> I/O-adressen). Gelezen door plc-meet-doorgeef.js.
+  { groep: "Onderhoud loopband", naam: "HSC1 teller", gebied: "ingang", adres: 1000, type: "dint", schrijfbaar: false },  // Hall-encoder motoras
+  { groep: "Onderhoud loopband", naam: "Bandteller",  gebied: "ingang", adres: 1004, type: "dint", schrijfbaar: false },  // HSC2: bandsensor (markeringen)
+
   // Eigen signalen uit een DB kun je hieronder toevoegen (zie de voorbeelden):
   // { groep: "Programma", naam: "motorVrijgave",    gebied: "db", db: 1, adres: 0, bit: 1, type: "bool", schrijfbaar: true },
   // { groep: "Programma", naam: "setpointSnelheid", gebied: "db", db: 1, adres: 2, type: "int", schrijfbaar: true },

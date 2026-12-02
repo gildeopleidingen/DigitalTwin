@@ -204,6 +204,8 @@ function tekenMensen(){
 
 /* ---------- omgeving (zelfde model als de AR-viewer) ---------- */
 const WERK_VELDEN = ["id","soort","naam","x","y","z","rx","ry","rz","b","d","h","kleur","q","montage","ouder","sensorType"];
+/* slede (7e as): deze velden gaan mee naar de brillen, anders is de rail in AR niet te bedienen */
+const AS_VELDEN = ["asSlag","asPos","plaatL","plaatDik","asSnelheid","asAcc","asDec","asOffset","asOmkeer","asVia","asReg","asPoort","asProg"];
 const rad = g => (+g || 0) * Math.PI/180;
 function matDrie(rx, ry, rz){
   const cx=Math.cos(rx), sx=Math.sin(rx), cy=Math.cos(ry), sy=Math.sin(ry), cz=Math.cos(rz), sz=Math.sin(rz);
@@ -229,8 +231,21 @@ function itemsUitWerkruimte(objecten, ankerId){
     const m = [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1];
     for(let r = 0; r < 3; r++) for(let c = 0; c < 3; c++) m[c*4 + r] = r4(M3[r][c]);
     m[12] = r4(t3[0]); m[13] = r4(t3[1]); m[14] = r4(t3[2]);
-    items.push({ id:String(o.id), soort:String(o.soort), naam:String(o.naam || o.id).slice(0, 24), kleur:o.kleur || "#8a929c",
-      b:+o.b || 50, d:+o.d || 50, h:+o.h || 50, montage:+o.montage || 0, q: o.soort === "robot" && Array.isArray(o.q) ? o.q.map(Number) : undefined, m });
+    const it = { id:String(o.id), soort:String(o.soort), naam:String(o.naam || o.id).slice(0, 24), kleur:o.kleur || "#8a929c",
+      b:+o.b || 50, d:+o.d || 50, h:+o.h || 50, montage:+o.montage || 0, q: o.soort === "robot" && Array.isArray(o.q) ? o.q.map(Number) : undefined, m };
+    if(o.soort === "slede"){
+      it.as = {}; for(const v of AS_VELDEN) if(o[v] !== undefined) it.as[v] = o[v];
+      const drager = new Set((Array.isArray(o.draagt) ? o.draagt : []).map(String));
+      for(const x of objecten) if(x && x.ouder === o.id) drager.add(String(x.id));
+      it.draagt = [...drager].map(id => id === String(anker.id) ? "r0" : id).filter(id => id !== it.id).slice(0, 40);
+      /* de controller van de slede: de robot die onder dezelfde controller hangt (daar draait de URCap) */
+      for(let p = o.ouder, k = 0; p !== undefined && p !== null && p !== "" && k < 20 && !it.ctl; k++){
+        const rb = objecten.find(x => x.soort === "robot" && x.ouder === p);
+        if(rb) it.ctl = String(rb.id) === String(anker.id) ? "r0" : String(rb.id);
+        else { const q = objecten.find(x => x.id === p); p = q ? q.ouder : null; }
+      }
+    }
+    items.push(it);
   }
   return { items, naam0:String(anker.naam || "Robot 1").slice(0, 24), montage0:+anker.montage || 0 };
 }
@@ -238,7 +253,18 @@ $("werkBestand").onchange = async () => {
   const f = $("werkBestand").files[0]; if(!f) return;
   try{
     const d = JSON.parse(await f.text());
-    const objecten = (Array.isArray(d.objecten) ? d.objecten : []).filter(o => o && typeof o.soort === "string").map(o => { const k = {}; for(const v of WERK_VELDEN) if(o[v] !== undefined) k[v] = o[v]; return k; });
+    const objecten = (Array.isArray(d.objecten) ? d.objecten : []).filter(o => o && typeof o.soort === "string").map(o => { const k = {}; for(const v of [...WERK_VELDEN, ...AS_VELDEN, "draagt"]) if(o[v] !== undefined) k[v] = o[v]; return k; });
+    /* wat met een koppeling op de plaat van een slede staat (en wat daar weer aan hangt) beweegt mee */
+    const mates = (Array.isArray(d.mates) ? d.mates : []).filter(m => m && m.a !== undefined && m.b !== undefined);
+    for(const k of objecten){
+      if(k.soort !== "slede") continue;
+      const id = String(k.id), set = new Set((Array.isArray(k.draagt) ? k.draagt : []).map(String)), rij = [id], gezien = new Set(rij);
+      while(rij.length){
+        const cur = rij.shift();
+        for(const m of mates){ const a = String(m.a), b = String(m.b); if(a !== cur || gezien.has(b) || (cur === id && m.fa !== "+z" && m.fa !== "mp")) continue; gezien.add(b); set.add(b); rij.push(b); }
+      }
+      set.delete(id); k.draagt = [...set];
+    }
     if(!objecten.length) throw new Error("er staan geen onderdelen in dit bestand");
     const robots = objecten.filter(o => o.soort === "robot");
     if(!robots.length) throw new Error("er staat geen robot in deze werkruimte, en de robot is het ijkpunt");
@@ -297,7 +323,7 @@ function draaiItem(it, graden){
   for(let r = 0; r < 3; r++){ m[r] = r4(c*c0[r] - s*c2[r]); m[8 + r] = r4(s*c0[r] + c*c2[r]); }
   omgVuil = true; teken();
 }
-setInterval(() => { if(omgVuil && ikBenHost()){ omgVuil = false; stuur({ type:"deel", soort:"omgeving", data:{ items: omgItems.map(i => ({ id:i.id, soort:i.soort, naam:i.naam, kleur:i.kleur, b:i.b, d:i.d, h:i.h, montage:i.montage, q:i.q, m:i.m.map(r4) })), naam0: omgNaam0, sokkel: sokkelM } }); } }, 300);
+setInterval(() => { if(omgVuil && ikBenHost()){ omgVuil = false; stuur({ type:"deel", soort:"omgeving", data:{ items: omgItems.map(i => ({ id:i.id, soort:i.soort, naam:i.naam, kleur:i.kleur, b:i.b, d:i.d, h:i.h, montage:i.montage, q:i.q, m:i.m.map(r4), ...(i.as ? { as:i.as, draagt:i.draagt || [], ...(i.ctl ? { ctl:i.ctl } : {}) } : {}) })), naam0: omgNaam0, sokkel: sokkelM } }); } }, 300);
 
 /* ---------- bovenaanzicht ---------- */
 const cv = $("plan"), g = cv.getContext("2d"), SCHAAL = 130;   // pixels per meter
