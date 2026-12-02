@@ -108,7 +108,7 @@
   <div class="kop">
     <div class="badge">UR</div>
     <div>
-      <h1>Digital Twin — AR</h1>
+      <h1>Digital Twin — AR <span style="font-size:12px;opacity:.6;font-weight:400">versie 02-12 16:55</span></h1>
       <div class="ondertitel">UR5e in de echte ruimte — kalibreren, aansturen, programmeren</div>
     </div>
   </div>
@@ -208,7 +208,7 @@
 <div id="serverScherm">
   <header>
     <span class="badge">RL</span>
-    <div><h1>AR-server</h1><div class="sub">De bridge op de laptop is de server. Hier zie je wat hij in zich heeft en beheer je koppelingen en omgeving. Geen AR nodig. <span style="opacity:.7">· versie 04-11 13:00</span></div></div>
+    <div><h1>AR-server</h1><div class="sub">De bridge op de laptop is de server. Hier zie je wat hij in zich heeft en beheer je koppelingen en omgeving. Geen AR nodig. <span style="opacity:.7">· versie 02-12 16:55</span></div></div>
     <span style="margin-left:auto" class="rij"><span class="sub">Ik ben:</span><button class="klein rolKnop" data-rol="host">Server</button><button class="klein rolKnop" data-rol="client">Client</button></span>
   </header>
   <main>
@@ -1712,7 +1712,7 @@ function tekenVloerRing(viewMatrix, projMatrix, ankerM){
 /* ------------------ De werkruimte tekenen ------------------ */
 const wLabelTex = new Map();
 function werkLabelTextuur(tekst){
-  let t = wLabelTex.get(tekst); if(t) return t;
+  let t = wLabelTex.get(tekst); if(t && gl.isTexture(t)) return t;
   const c = document.createElement("canvas"); c.width = 680; c.height = 640;
   const g = c.getContext("2d");
   let maat = 90; g.font = "bold " + maat + "px Arial, sans-serif";
@@ -1763,7 +1763,7 @@ function huidigWaypoint(){ return huidigWpVan(actiefSlot()); }
 const nummerTex = new Map();
 function nummerTextuur(n){
   let t = nummerTex.get(n);
-  if(t) return t;
+  if(t && gl.isTexture(t)) return t;
   const c = document.createElement("canvas"); c.width = 680; c.height = 640;
   const g = c.getContext("2d");
   g.fillStyle = "rgba(18,22,29,.85)"; g.beginPath(); g.arc(340, 320, 130, 0, Math.PI*2); g.fill();
@@ -2090,12 +2090,22 @@ function blokkenTick(){
 
 /* ------------------ Vensters: per robot, en jouw eigen snelle venster ------------------ */
 const PK = { bg:"#12161D", paneel:"#1A2028", lijn:"#2A3340", tekst:"#E8ECF2", gedempt:"#8B95A5", accent:"#E6007E", ur:"#5AB8D4", warn:"#F5A623", ok:"#3ECF8E" };
+const allePanelen = [];
 function maakPaneel(pxB, pxH){
   const c = document.createElement("canvas"); c.width = pxB; c.height = pxH;
-  return { c, g: c.getContext("2d"), tex: null, sig: "", knoppen: [], pxB, pxH };
+  const p = { c, g: c.getContext("2d"), tex: null, sig: "", knoppen: [], pxB, pxH };
+  allePanelen.push(p);
+  return p;
+}
+/* Elke AR-sessie krijgt een nieuwe WebGL-context. Texturen uit de vorige sessie bestaan daarin niet: zonder dit toonden
+   de vensters bij de robots na opnieuw starten het beeld van je HUD (de laatst gebonden textuur). Alles opnieuw laten tekenen. */
+function vergeetTexturen(){
+  for(const p of allePanelen){ p.tex = null; p.sig = ""; }
+  wLabelTex.clear(); nummerTex.clear();
+  deelnemers.forEach(p => { p.tex = null; p.texNaam = null; p.smileyTex = null; p.smileyTexVoor = undefined; });
 }
 function paneelUpload(p){
-  if(!p.tex){
+  if(!p.tex || !gl.isTexture(p.tex)){
     p.tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, p.tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -2529,6 +2539,8 @@ function paneelRaak(e, punt){
 }
 function tekenPaneelLijst(viewMatrix, projMatrix, lijst){
   for(const e of lijst){
+    /* nog geen (geldige) textuur: volgend frame opnieuw tekenen, en zeker niet het HUD-beeld laten zien */
+    if(!e.p.tex || !gl.isTexture(e.p.tex)){ e.p.tex = null; e.p.sig = ""; continue; }
     const model = matVermenigvuldig(e.model, matSchaalXYZ(e.fb/PANEEL_BREEDTE, e.fh/PANEEL_HOOGTE, 1));
     tekenHudQuad(viewMatrix, projMatrix, model, e.p.tex);
   }
@@ -3119,7 +3131,7 @@ function tekenAnderen(viewMatrix, projMatrix, ankerM){
     const neus = vecOptellen(hoofd, vecSchalen(vecNormaliseren(voor), 0.12));
     tekenGewricht(viewMatrix, projMatrix, hoofd, p.rgb, 0.075, 12);
     /* het gezicht: de gekozen smiley, aan de voorkant van het hoofd, kijkt de kant op waar de ander kijkt */
-    if(!p.smileyTex || p.smileyTexVoor !== p.smiley) maakSmileyTextuur(p);
+    if(!p.smileyTex || !gl.isTexture(p.smileyTex) || p.smileyTexVoor !== p.smiley){ if(p.smileyTex && !gl.isTexture(p.smileyTex)) p.smileyTex = null; maakSmileyTextuur(p); }
     {
       const f = vecNormaliseren(voor);
       let xa = [f[2], 0, -f[0]];                               // up × f
@@ -3136,7 +3148,7 @@ function tekenAnderen(viewMatrix, projMatrix, ankerM){
       if(!hand || !Array.isArray(hand.p)) continue;
       tekenGewricht(viewMatrix, projMatrix, matVecPunt(ankerM, hand.p), p.rgb, hand.a ? 0.016 : 0.010, 30);
     }
-    if(p.texNaam !== p.naam) maakNaamTextuur(p);
+    if(p.texNaam !== p.naam || !p.tex || !gl.isTexture(p.tex)){ if(p.tex && !gl.isTexture(p.tex)) p.tex = null; maakNaamTextuur(p); }
     const boven = [hoofd[0], hoofd[1] + 0.17, hoofd[2]];
     const yaw = Math.atan2(huidigeCameraPos[0] - boven[0], huidigeCameraPos[2] - boven[2]);
     const model = matVermenigvuldig(matVermenigvuldig(matTranslatie(...boven), matRotatieY(yaw)), matSchaalXYZ(0.8, 0.8, 1));
@@ -3264,6 +3276,7 @@ startBtn.addEventListener("click", async () => {
     gl.enable(gl.DEPTH_TEST);
     bouwGeometrie();
     bouwHudQuad();
+    vergeetTexturen();
     const schaal = Math.min(1.3, XRWebGLLayer.getNativeFramebufferScaleFactor(session) || 1);
     await session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl, { framebufferScaleFactor: schaal }) });
     try{ refSpace = await session.requestReferenceSpace("local-floor"); refTypeNu = "local-floor"; }
