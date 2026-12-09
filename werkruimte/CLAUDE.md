@@ -10,6 +10,7 @@ Eigenaar: Ken (docent). Taal van de interface: Nederlands (met NL/EN-schakelaar)
 - `dist/`    het resultaat + `three.min.js`, `occt-import-js.*` (lokale kopieën voor offline gebruik).
 - `bridge/`  Node-bruggen naar de echte robot en PLC. NIET wijzigen zonder uitdrukkelijke opdracht.
 - `voorbeeld/robolab-voorbeeldkamer.json`  testscène (2 robots, 2 controllers, PLC, loopband, cilinder, sensoren).
+- `voorbeeld/hrts-interferometer-driehoek.json`  driehoekige Michelson (60°): laser, 3 verdelers, 2 HRTS, testspiegel, schietschijf op een optische tafel.
 - `voorbeeld/loopband-onderhoud.json`  opstelling voor onderhoud: S7-1200, Festo-loopband, DOGA-motor (met datasheet), bandsensor.
 - `tests/meetlog-test.js`  test van het meetlogboek (vraagt meet-bridge op 9100).
 - `tests/rooktest.js`  rooktest + screenshots op 1440 / 1024 / 760 px.
@@ -45,9 +46,15 @@ Tip bij "ik zie niets nieuws": cache. Open in een nieuw tabblad of Ctrl+F5.
 | `r_slede.js` | lineaire as / slede (7e as): `bouwSlede`, `tickSlede`, `asVerschuif` (neemt wat op de plaat staat mee), `asBeweegNaar` (simulatie + echte as via URScript), programmastap `as.pos`, zijbalkblokken (`slBediening`, `slEigenschappen`, `asAansturingBlok`) |
 | `t_onderhoud.js` | onderhoud: datasheet-kaart (`DS_VELDEN`, `datasheetBlok`), live metingen (`meet`, `meetOordeel`, `liveBlok`), `onderhoudOverzicht` |
 | `v_meetlog.js` | meetlogboek: venster met filters, grafiek en CSV-download (`mlogOpen`, `meetlogBlok`), leest `GET /log` van de meet-bridge |
+| `w_optiek.js` | optiek (interferometer): soorten `laser`, `verdeler`, `spiegel`, `hrts`, `schijf` (`OPTIEK`, `isOptiek`, `OPT_VELDEN`), 3D-vormen (`bouwOptiek`), stralen volgen (`optiekVolg`, `tickOptiek`, alleen herberekenen als er iets verandert), schietschijf-uitlezing, zijbalk (`optiekEigenschappen`). Let op: veld heet `optHoek`, niet `hoek` (`hoek` staat in `NIET_OPSLAAN`) |
 | `i_main.js` | opslaan/laden (`serialiseer`, `laadWerkruimte`), start-up, kleine-schermknoppen |
 | `j_taal.js` | vertaalwoordenboek `VERT_EN` + NL/EN-motor (`vert()`). Teksten die later bij `VERT_EN` komen: daarna `vertHerbouw()` aanroepen |
 | `u_onderhoud_en.js` | Engelse teksten voor onderhoud en meetlogboek, eindigt met `vertHerbouw()` |
+| `y_hrts_model.js` | GEGENEREERD (niet bewerken): het echte HRTS-model (LIGO D1900449), gzip + base64, per trap. Opnieuw maken: `node tools/hrts_model_maken.js HRTS.STEP 0.012 1.4` (gebruikt dist/occt-import-js.js) |
+| `z_hrts_echt.js` | HRTS-model uitpakken (`hrtsGeometrie`, DecompressionStream) en tonen per trap (`bouwHrtsEcht`, `HRTS_TRAPPEN`: frame, bosem, top, pen, tm, draad) |
+| `zt_trilling.js` | aardschok als bronnen (`TRIL.bronnen`, `trilBron(plek)`: hele ruimte of per muisklik, eigen sterkte/lengte/straal; sterkte 0–10 log-schaal; golf loopt met `GOLF_SNELHEID`), isolatie op luchtveren (`isoAan/isoF/isoQ` op tafel/laser/verdeler/spiegel/schijf, alles op een geïsoleerde tafel erft mee; `isoBlok` in de zijbalk), HRTS-overdracht (`hrtsH`), echte verplaatsing voor de stralen (`trilVerplaatsing`), vergroot/vertraagd 3D-beeld, labels in/uit, zwevende vensters (`zweefVenster`, `ifVenster`, `trilVenster`), overdrachtsgrafiek (`hrtsBode`) |
+| `zu_bekijken.js` | kleine onderdelen bekijken (`BK`, venster `bkVenster`): inzoomen op object of HRTS-deel (Shift+F, camera tot 3 cm, near-plane schaalt mee in `applyCamera`), rest doorzichtig/verbergen (materiaal wisselen, `bkOrig`), HRTS-delen uit elkaar (verschuift de mesh in elke trap-groep), doorsnede (clipping plane op gekloonde materialen) |
+| `x_optiek_en.js` | Engelse teksten voor optiek, eindigt met `vertHerbouw()` |
 
 ## Vaste regels
 1. **Alles in één HTML-bestand uit `build.py`.** Geen build-tools, geen nieuwe externe afhankelijkheden. Moet offline werken.

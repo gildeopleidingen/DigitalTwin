@@ -101,7 +101,8 @@ function camQuatVanHoeken(theta, phi){
 camQ.copy(camQuatVanHoeken(CAM0.theta, CAM0.phi));
 let camMaxRadius = 15;
 function applyCamera(){
-  camRadius = kloppen(camRadius, 0.15, camMaxRadius);
+  camRadius = kloppen(camRadius, 0.03, camMaxRadius);
+  const near = kloppen(camRadius*0.03, 0.002, 0.05); if(Math.abs(camera.near - near) > 1e-4){ camera.near = near; camera.updateProjectionMatrix(); }
   camQ.normalize();
   camera.quaternion.copy(camQ);
   camera.position.copy(camTarget).addScaledVector(new THREE.Vector3(0, 0, 1).applyQuaternion(camQ), camRadius);

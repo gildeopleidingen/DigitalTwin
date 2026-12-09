@@ -120,7 +120,7 @@ function gizmoEind(){
   const a = actie;
   if(a && a.bewogen){
     const o = a.o;
-    if(o.soort === "blok" && !heeftMate(o) && !(a.g.soort === "t" && a.g.as === "z")){ o.z = landingZ(o)*1000; plaats(o); }
+    if((o.soort === "blok" || isOptiek(o)) && !heeftMate(o) && !(a.g.soort === "t" && a.g.as === "z")){ o.z = landingZ(o)*1000; plaats(o); }
     zijbalkPositieVelden(); bewaarAuto();
   }
 }

@@ -77,7 +77,7 @@ function qrPrint(o){
 }
 function nieuweNaam(soort, opties = {}){
   let basis = {robot: "UR5e", plc: "PLC", urctl: "UR-controller", ext: "Extensie", sensor: "Sensor", lamp: "Lamp", cilinder: "Cilinder",
-    loopband: "Loopband", motor: "Motor", slede: "Slede", blok: "Blokje", tafel: "Tafel", zone: "Doelplek", cad: "Model", qr: "QR-code"}[soort];
+    loopband: "Loopband", motor: "Motor", slede: "Slede", blok: "Blokje", tafel: "Tafel", zone: "Doelplek", cad: "Model", qr: "QR-code"}[soort] || SOORTEN[soort].titel.split(" (")[0];
   if(soort === "sensor" && opties.sensorType === "inductief") basis = "Inductieve sensor";
   if(soort === "ext") basis = (EXT_TYPES[opties.extType || "relais"] || {}).kort || "Extensie";
   let n = 1; const namen = new Set(werk.objecten.map(o => o.naam));
@@ -114,6 +114,7 @@ function maakObject(soort, opties = {}){
     scene.add(o.groep);
   } else { o.groep = new THREE.Group(); scene.add(o.groep); }
   if(isCtl(o)){ o.verb = nieuweVerb(); o.virt = {}; if(!o.url) o.url = standaardUrl(soort); }
+  if(isOptiek(o)) optiekStandaard(o);
   o.groep.userData.objId = o.id;
   werk.objecten.push(o);
   bouwMesh(o);
@@ -175,7 +176,7 @@ function wisKinderen(groep){
     if(k === sokkel || k === sokkelVoet || k === robotRoot) continue;
     if(groep.userData.robotModel && (k.userData.robotDeel)) continue;
     groep.remove(k);
-    k.traverse(n => { if(n.geometry) n.geometry.dispose(); if(n.material){ if(n.material.map) n.material.map.dispose(); n.material.dispose(); } });
+    k.traverse(n => { if(n.userData && n.userData.gedeeld) return; if(n.geometry) n.geometry.dispose(); if(n.material){ if(n.material.map) n.material.map.dispose(); n.material.dispose(); } });
   }
 }
 /* bij robots blijven alle delen staan behalve het label */
@@ -357,6 +358,8 @@ function bouwMesh(o){
     top = as === "z" ? o.h + 8 : Math.max(o.b, o.h);
   } else if(o.soort === "slede"){
     top = bouwSlede(o);
+  } else if(isOptiek(o)){
+    top = bouwOptiek(o);
   } else if(o.soort === "cad"){
     // geometrie komt asynchroon (zie maakCadObject)
     if(o.cadGroep) o.groep.add(o.cadGroep);
@@ -610,7 +613,7 @@ function eindeActie(e){
   if(actie.soort === "draai" && actie.achtergrond && !actie.bewogen) selecteer(null);
   if(actie.soort === "sleep" && actie.bewogen){
     const o = actie.o;
-    if(o.soort === "blok" && !e.shiftKey && !heeftMate(o)){ o.z = landingZ(o)*1000; plaats(o); }
+    if((o.soort === "blok" || isOptiek(o)) && !e.shiftKey && !heeftMate(o)){ o.z = landingZ(o)*1000; plaats(o); }
     zijbalkPositieVelden(); bewaarAuto();
   } else if(actie.soort === "gizmo"){ gizmoEind();
   } else if(actie.soort === "cilvrij"){ cilVrijEind();
@@ -635,7 +638,7 @@ cv.addEventListener("wheel", e => {
 function selecteer(id, tab){
   gekozenId = id;
   const so = id ? objById(id) : null;
-  if(so) navTab = SOORTEN[so.soort].rol === "object" ? "objecten" : "apparatuur";
+  if(so) navTab = SOORTEN[so.soort].rol === "object" ? "objecten" : SOORTEN[so.soort].rol === "optiek" ? "optiek" : "apparatuur";
   if(tab) actieveTab = tab;
   herhaalAlles(true);
 }
@@ -865,7 +868,7 @@ function animeer(now){
     });
     if(vorige) activeer(vorige);
   }
-  tickCilinders(dt); tickBanden(dt); tickMotoren(dt); tickSlede(dt); gizmoBijwerken(); matesTekenen(); wpTekenen();
+  tickCilinders(dt); tickBanden(dt); tickMotoren(dt); tickSlede(dt); tickOptiek(dt); gizmoBijwerken(); matesTekenen(); wpTekenen();
   werk.objecten.forEach(o => {
     if(o.soort === "sensor" && o.vis && o.vis.led){
       const aan = sensorAan(o);

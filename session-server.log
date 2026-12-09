@@ -172,3 +172,7 @@ Node.js v24.21.0
 [ar] sessie afgemeld: machine-9091
 [ar] sessie aangemeld: machine · robot 1 (ws://192.168.1.157:9090)
 [ar] sessie aangemeld: machine · robot 2 (ws://192.168.1.157:9091)
+[sessie] server actief op http://localhost:9290 (en WebSocket op hetzelfde adres)
+[sessie] sessies worden bewaard in C:\Users\testert\Documents\GitHub\DigitalTwin\sessies
+[sessie] server actief op http://localhost:9290 (en WebSocket op hetzelfde adres)
+[sessie] sessies worden bewaard in C:\Users\testert\Documents\GitHub\DigitalTwin\sessies

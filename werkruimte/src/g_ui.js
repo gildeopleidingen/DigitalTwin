@@ -107,6 +107,9 @@ function bouwApparatenLijst(){
     voeg(SOORTEN.motor.icoon, "Motor (draaitafel / as)", () => voegNieuwToe("motor"));
     voeg(SOORTEN.slede.icoon, "Lineaire as / slede (7e as)", () => voegNieuwToe("slede"));
     voeg(SOORTEN.lamp.icoon, "Lamp / indicator", () => voegNieuwToe("lamp"));
+  } else if(navTab === "optiek"){
+    kop("Optiek (interferometer)");
+    OPTIEK.forEach(s => voeg(SOORTEN[s].icoon, SOORTEN[s].titel, () => voegNieuwToe(s)));
   } else {
     kop("Objecten");
     voeg(SOORTEN.blok.icoon, "Blokje", () => voegNieuwToe("blok"));
@@ -121,11 +124,20 @@ function bouwApparatenLijst(){
   nav.append(el("div", {class: "knoppen", style: "margin:0 0 6px"},
     el("button", {class: "btn klein ghost", title: "Zet alle apparaten en objecten vast, zodat je niets per ongeluk verschuift", onclick: () => zetAllesVast(true)}, "Alles vastzetten"),
     el("button", {class: "btn klein ghost", onclick: () => zetAllesVast(false)}, "Alles losmaken")));
-  const nAppar = werk.objecten.filter(o => SOORTEN[o.soort].rol !== "object").length;
+  const nAppar = werk.objecten.filter(o => !["object", "optiek"].includes(SOORTEN[o.soort].rol)).length;
+  const nOpt = werk.objecten.filter(isOptiek).length;
   const nObj = werk.objecten.filter(o => SOORTEN[o.soort].rol === "object").length;
   nav.append(el("div", {class: "navtabs"},
     el("button", {class: navTab === "apparatuur" ? "actief" : "", onclick: () => { navTab = "apparatuur"; herhaalAlles(true); }}, "Apparatuur (" + nAppar + ")"),
-    el("button", {class: navTab === "objecten" ? "actief" : "", onclick: () => { navTab = "objecten"; herhaalAlles(true); }}, "Objecten (" + nObj + ")")));
+    el("button", {class: navTab === "objecten" ? "actief" : "", onclick: () => { navTab = "objecten"; herhaalAlles(true); }}, "Objecten (" + nObj + ")"),
+    el("button", {class: navTab === "optiek" ? "actief" : "", onclick: () => { navTab = "optiek"; herhaalAlles(true); }}, "Optiek (" + nOpt + ")")));
+  if(navTab === "optiek"){
+    const opt = werk.objecten.filter(isOptiek);
+    if(!opt.length) nav.append(el("div", {class: "leeg-tekst"}, "Nog geen optische onderdelen. Kies + Toevoegen → Laserstraler."));
+    opt.forEach(o => nav.append(kaart(o, 0)));
+    nav.scrollTop = scrollTop;
+    return;
+  }
   if(navTab === "objecten"){
     const objecten = werk.objecten.filter(o => SOORTEN[o.soort].rol === "object");
     if(!objecten.length) nav.append(el("div", {class: "leeg-tekst"}, "Nog geen objecten."));
@@ -163,6 +175,7 @@ function voegNieuwToe(soort, opties = {}){
     Object.assign(o0, {ouder: plcObj.id, diByte: vb.di, doByte: vb.do});
   }
   const o = maakObject(soort, o0);
+  if(isOptiek(o)){ o.z = landingZ(o)*1000; plaats(o); }
   if(soort === "ext"){ sigInvalideer(ctlVan(o)); }
   if(isComp(o)) koppelAuto(o, sel);
   plaats(o);
@@ -686,6 +699,7 @@ function tabEigenschappen(c, o){
     if(isExt(o)) sigInvalideer(ctlVan(o));
     herhaalAlles(true); bewaarAuto(); }});
   c.append(blok("Algemeen", rij("Naam", naam)));
+  if(o.soort === "schijf") schijfBovenaan(c, o);
   if(isExt(o)){
     c.append(blok("Plaats in de werkruimte", el("div", {class: "notitie"}, "Een extensie staat automatisch rechts naast zijn PLC en beweegt mee als je de PLC verplaatst.")));
   } else {
@@ -719,7 +733,7 @@ function tabEigenschappen(c, o){
   } else if(o.soort === "blok"){
     afm("Breedte", "Diepte", "Hoogte", [kleurRij(), rij("Materiaal", el("select", {onchange: e => { o.metaal = e.target.value === "metaal"; bewaarAuto(); herhaalAlles(true); }},
       el("option", {value: "metaal", selected: o.metaal}, "metaal (inductieve sensoren zien het)"), el("option", {value: "kunststof", selected: !o.metaal}, "kunststof (niet inductief)")))]);
-  } else if(o.soort === "tafel"){ afm("Breedte", "Diepte", "Hoogte", [kleurRij()]);
+  } else if(o.soort === "tafel"){ afm("Breedte", "Diepte", "Hoogte", [kleurRij()]); c.append(isoBlok(o));
   } else if(o.soort === "zone"){ afm("Breedte", "Diepte", null, [kleurRij()]);
   } else if(o.soort === "qr"){
     const zet = fn => w => { fn(w); o.d = o.b; bouwMesh(o); plaats(o); bewaarAuto(); };
@@ -772,6 +786,9 @@ function tabEigenschappen(c, o){
         el("span", {}, SOORTEN[x.soort].icoon + " " + x.naam))) : [el("div", {class: "leeg-tekst"}, "Nog geen objecten om mee te draaien.")])));
   } else if(o.soort === "slede"){
     slEigenschappen(c, o);
+  } else if(isOptiek(o)){
+    optiekEigenschappen(c, o);
+    if(isoKan(o)) c.append(isoBlok(o));
   } else if(o.soort === "loopband"){
     c.append(blok("Loopband",
       rij("Lengte", getalVeld(o.b, opnieuw(w => { o.b = Math.max(100, w); }), {min: 100}), el("span", {class: "eenheid"}, "mm")),
@@ -785,6 +802,7 @@ function tabEigenschappen(c, o){
     isExt(o) ? null : el("button", {class: "btn", title: "Toets L", onclick: () => zetVast(o, !o.vast)}, o.vast ? "Losmaken" : "Vastzetten"),
     !isCtl(o) && !isExt(o) && o.soort !== "robot" && o.soort !== "cad" ? el("button", {class: "btn", onclick: () => {
       const n = maakObject(o.soort, {x: o.x + 80, y: o.y - 80, z: o.z, rx: o.rx, ry: o.ry, rz: o.rz, b: o.b, d: o.d, h: o.h, kleur: o.kleur, detectie: o.detectie, bereik: o.bereik, sensorType: o.sensorType, metaal: o.metaal, slag: o.slag, slagtijd: o.slagtijd, snelheid: o.snelheid, draaiSnelheid: o.draaiSnelheid, as: o.as, plateau: o.plateau, draagt: (o.draagt || []).slice(), ouder: o.ouder, asSlag: o.asSlag, asSnelheid: o.asSnelheid, plaatL: o.plaatL, plaatDik: o.plaatDik, asVia: o.asVia, asScript: o.asScript, asWacht: o.asWacht, asAcc: o.asAcc, asDec: o.asDec, asVolg: o.asVolg, asReg: o.asReg, asPoort: o.asPoort, asProg: o.asProg, asOffset: o.asOffset, asOmkeer: o.asOmkeer});
+      if(isOptiek(o)) optiekKopieer(o, n);
       plaats(n); selecteer(n.id); bewaarAuto();
     }}, "Dupliceren") : null,
     el("button", {class: "btn err", onclick: () => vraagVerwijder(o)}, "Verwijderen")),
